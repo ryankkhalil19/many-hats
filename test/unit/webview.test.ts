@@ -20,13 +20,16 @@ import {
   restoreUi,
   row,
   sectionHead,
+  bulkBar,
   sessionGroups,
   shortLimitLabel,
   visibleSessions,
   type UiState,
 } from '../../src/webview/view';
+import { groupCheck, pruned, sessionsText, toggled, withGroup, withRange } from '../../src/webview/checks';
 import {
   accountMenuItems,
+  bulkMenuItems,
   sessionMenuItems,
   type MenuActions,
   type MenuItem,
@@ -42,6 +45,7 @@ const ui = (o: Partial<UiState> = {}): UiState => ({
   query: '',
   selected: null,
   hiddenLimits: {},
+  checked: [],
   ...o,
 });
 const account = (o: Partial<AccountView>): AccountView => ({
@@ -378,6 +382,9 @@ function recorder(): { act: MenuActions; calls: unknown[] } {
       post: (m: ToHost) => calls.push(m),
       open: (id) => calls.push(['open', id]),
       rename: (id) => calls.push(['rename', id]),
+      check: (id) => calls.push(['check', id]),
+      bulk: (action, account) => calls.push(account ? ['bulk', action, account] : ['bulk', action]),
+      clearChecks: () => calls.push(['clearChecks']),
     },
   };
 }
@@ -397,7 +404,7 @@ const run = (items: MenuItem[], label: string, detail?: string): void => {
   it.run();
 };
 
-test('menus: a session — open, move to any account, copy to any (its own: a duplicate), delete only when closed', () => {
+test('menus: a session — open, select, copy to any account (its own: a duplicate), move to any, delete only when closed', () => {
   const s = state({
     accounts: [
       account({ email: 'me@example.com', isPick: true }),
@@ -413,14 +420,15 @@ test('menus: a session — open, move to any account, copy to any (its own: a du
     'Rename',
     'Archive',
     'Copy session ID',
+    'Select',
     '---',
-    '# Move to account',
-    'me@example.com (default)',
-    'me@work.example (current) [off]',
-    'me@client.example (not signed in)',
     '# Copy to account',
     'me@example.com (default)',
     'me@work.example (duplicate)',
+    'me@client.example (not signed in)',
+    '# Move to account',
+    'me@example.com (default)',
+    'me@work.example (current) [off]',
     'me@client.example (not signed in)',
     '---',
     'Delete (close it first) [off]',
@@ -437,14 +445,16 @@ test('menus: a session — open, move to any account, copy to any (its own: a du
   run(items, 'me@work.example', 'duplicate');
   run(items, 'Archive');
   run(items, 'Copy session ID');
+  run(items, 'Select');
   assert.deepEqual(calls, [
     ['open', B],
     ['rename', B],
-    { type: 'move', id: B, account: 'client' },
     { type: 'copy', id: B, account: 'client' },
+    { type: 'move', id: B, account: 'client' },
     { type: 'copy', id: B, account: 'work' },
     { type: 'archive', id: B, archived: true },
     { type: 'copyId', id: B },
+    ['check', B],
   ]);
 
   const moving = sessionMenuItems(s, session({ archived: true, movingTo: 'work' }), act);
@@ -534,4 +544,126 @@ test('renames: a rename stays over older states until one has it, or for 10 s', 
     'Restored',
     'a session missing from a state is let go',
   );
+});
+
+test('checks: one at a time, a range in screen order, a whole group, and only what is on screen', () => {
+  assert.deepEqual(toggled([], A), [A]);
+  assert.deepEqual(toggled([A, B], A), [B], 'again: unchecked');
+  const order = [A, B, C, D];
+  assert.deepEqual(withRange([], order, B, D), [B, C, D], 'down');
+  assert.deepEqual(withRange([], order, D, B), [B, C, D], 'up');
+  assert.deepEqual(withRange([A], order, C, D), [A, C, D], 'what was checked before stays');
+  assert.deepEqual(withRange([], order, null, C), [C], 'no anchor: just the one');
+  assert.deepEqual(withRange([], order, 'gone', C), [C], 'an anchor no longer on screen: just the one');
+  assert.deepEqual(withRange([A], order, B, 'gone'), [A], 'to something not on screen: nothing more');
+  assert.equal(groupCheck([A, B], []), 'none');
+  assert.equal(groupCheck([A, B], [B, C]), 'some');
+  assert.equal(groupCheck([A, B], [A, B, C]), 'all');
+  assert.deepEqual(withGroup([C], [A, B]), [C, A, B], 'a group: all of it');
+  assert.deepEqual(withGroup([A, C], [A, B]), [A, C, B], 'some checked: the rest too');
+  assert.deepEqual(withGroup([A, B, C], [A, B]), [C], 'all checked: none of it');
+  assert.deepEqual(pruned([D, A, C], [A, B, C]), [A, C], 'only on screen, in screen order');
+  assert.equal(sessionsText(1), '1 session');
+  assert.equal(sessionsText(3), '3 sessions');
+});
+
+test('view: checked rows, a group’s checkbox (none, some, all) and the bar for what’s checked', () => {
+  const s = state({
+    sessions: [
+      session({}),
+      session({ id: D, title: 'Second', updatedAt: NOW - 120_000 }),
+      session({ id: B, title: 'Client', account: 'work', running: { status: 'busy', here: true } }),
+    ],
+  });
+  const none = sessionGroups(s, ui(), NOW);
+  assert.match(none, new RegExp(`class="row" [^>]*data-id="${A}"`));
+  assert.match(none, /data-act="check"/, 'every row has its checkbox (shown on hover)');
+  assert.match(none, /data-act="checkGroup"\s+data-group="default"/);
+  assert.match(none, /aria-checked="false"/);
+  assert.equal(bulkBar(s, ui()), '', 'no bar with nothing checked');
+
+  const some = sessionGroups(s, ui({ checked: [A] }), NOW);
+  assert.match(some, new RegExp(`class="row checked" [^>]*data-id="${A}"[^>]*aria-label="Work, selected"`));
+  assert.ok(some.includes('aria-checked="mixed"'), 'one of the default account’s two: some');
+  const all = sessionGroups(s, ui({ checked: [A, D] }), NOW);
+  assert.ok(all.includes('aria-checked="true"'), 'both: all');
+  assert.ok(all.includes('Unselect all 2 sessions on me@example.com'));
+
+  const bar = bulkBar(s, ui({ checked: [A, B] }));
+  assert.match(bar, /2 selected/);
+  assert.match(bar, /data-bulk="open"/);
+  assert.match(bar, /data-bulk="archive"/);
+  assert.ok(bar.indexOf('data-menu="copy"') < bar.indexOf('data-menu="move"'), 'Copy before Move');
+  assert.match(bar, /Delete 1 session… \(1 open: kept\)/);
+  assert.ok(!/data-bulk="delete" aria-disabled/.test(bar));
+  const open = bulkBar(s, ui({ checked: [B] }));
+  assert.match(open, /data-bulk="delete" aria-disabled="true"/, 'only open ones: nothing to delete');
+  assert.match(open, /Close it before deleting/);
+  const archived = bulkBar(
+    state({ sessions: [session({ archived: true }), session({ id: B, archived: true })] }),
+    ui({ checked: [A, B] }),
+  );
+  assert.match(archived, /data-bulk="unarchive"/, 'all archived: unarchive them');
+});
+
+test('menus: the checked sessions — open, archive, IDs, copy and move to an account, delete the closed ones', () => {
+  const s = state({
+    accounts: [
+      account({ email: 'me@example.com', isPick: true }),
+      account({ name: 'work', email: 'me@work.example' }),
+      account({ name: 'client', signedIn: false }),
+    ],
+  });
+  const chosen = [
+    session({}),
+    session({ id: B, account: 'work', movingTo: 'default', running: { status: 'idle', here: true } }),
+    session({ id: C, archived: true }),
+  ];
+  const { act, calls } = recorder();
+  const items = bulkMenuItems(s, chosen, act);
+  assert.deepEqual(describe(items), [
+    'Open 3 sessions in tabs',
+    'Archive 2 sessions',
+    'Unarchive 1 session',
+    'Copy 3 session IDs',
+    'Clear selection',
+    '---',
+    '# Copy 3 sessions to account',
+    'me@example.com (default)',
+    'me@work.example (work)',
+    'client (not signed in)',
+    '# Move 3 sessions to account',
+    'me@example.com (current) [off]',
+    'me@work.example (work)',
+    'client (not signed in)',
+    '---',
+    'Delete 2 sessions… (1 open: kept)',
+  ]);
+  for (const label of [
+    'Open 3 sessions in tabs',
+    'Archive 2 sessions',
+    'Unarchive 1 session',
+    'Copy 3 session IDs',
+    'Clear selection',
+  ])
+    run(items, label);
+  const work = items.filter((it) => 'run' in it && it.label === 'me@work.example');
+  assert.equal(work.length, 2, 'in both lists, Copy first');
+  for (const it of work) if ('run' in it) it.run();
+  run(items, 'Delete 2 sessions…');
+  assert.deepEqual(calls, [
+    ['bulk', 'open'],
+    ['bulk', 'archive'],
+    ['bulk', 'unarchive'],
+    ['bulk', 'copyIds'],
+    ['clearChecks'],
+    ['bulk', 'copy', 'work'],
+    ['bulk', 'move', 'work'],
+    ['bulk', 'delete'],
+  ]);
+  assert.deepEqual(describe(bulkMenuItems(s, chosen, act, 'copy'))[0], '# Copy 3 sessions to account');
+  assert.equal(bulkMenuItems(s, chosen, act, 'move').length, 4, 'the bar’s Move: only the accounts');
+  const allOpen = describe(bulkMenuItems(s, [chosen[1] as SessionView], act));
+  assert.equal(allOpen.at(-1), 'Delete (close it first) [off]');
+  assert.ok(allOpen.includes('Copy session ID'));
 });

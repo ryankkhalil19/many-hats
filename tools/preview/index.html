@@ -321,6 +321,33 @@
           (window.posted ??= []).push(m); // read by the webview tests
           log(m);
           setTimeout(() => {
+            if (m.type === 'bulk') {
+              // Like the extension: each checked session as its own message would do (a copy
+              // isn't opened; open sessions aren't deleted).
+              for (const sid of m.ids) {
+                const t = find(sid);
+                if (!t) continue;
+                if (m.action === 'archive' || m.action === 'unarchive') t.archived = m.action === 'archive';
+                if (m.action === 'delete' && !t.running) state.sessions.splice(state.sessions.indexOf(t), 1);
+                if (m.action === 'move') {
+                  if (t.running) t.movingTo = m.account === t.account ? null : m.account;
+                  else ((t.account = m.account), (t.movingTo = null));
+                }
+                if (m.action === 'open') t.running = t.running || { status: 'idle', here: true };
+                if (m.action === 'copy')
+                  state.sessions.unshift({
+                    ...t,
+                    id: crypto.randomUUID(),
+                    title: `${t.title} (copy)`,
+                    account: m.account,
+                    running: null,
+                    movingTo: null,
+                    updatedAt: Date.now(),
+                  });
+              }
+              send();
+              return;
+            }
             const s = m.id && find(m.id);
             if (m.type === 'rename' && s) s.title = m.title;
             if (m.type === 'archive' && s) s.archived = m.archived;

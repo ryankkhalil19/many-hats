@@ -9,6 +9,7 @@ import {
   isSessionId,
 } from '../../src/core/ids';
 import { A } from '../helpers/home';
+import { failureText, sessionsText, titleList } from '../../src/ui/text';
 
 test('account names: lowercase, short, safe in a path; "default" is the main login', () => {
   for (const bad of ['', 'Work', '-x', '_x', 'a b', '../x', 'x'.repeat(33), '.backups', 'a/b', 'é']) {
@@ -48,4 +49,28 @@ test('errors: user errors and bugs read well', () => {
   assert.equal(errorDetails('x'), 'x');
   assert.equal(errnoCode(Object.assign(new Error('x'), { code: 'ENOENT' })), 'ENOENT');
   assert.equal(errnoCode(new Error('x')), undefined);
+});
+
+test('bulk messages: counts, a short list of titles, and what failed', () => {
+  assert.equal(sessionsText(1), '1 session');
+  assert.equal(sessionsText(0), '0 sessions');
+  assert.equal(titleList(['a', 'b']), '• a\n• b');
+  assert.equal(titleList(['a', 'b', 'c'], 2), '• a\n• b\n…and 1 more');
+  assert.equal(
+    failureText('move', [
+      { title: 'a', why: 'There is no account "x".' },
+      { title: 'b', why: 'There is no account "x".' },
+    ]),
+    'Couldn\'t move 2 sessions: There is no account "x".',
+    'one reason for all: said once',
+  );
+  assert.equal(
+    failureText('delete', [
+      { title: 'a', why: 'open' },
+      { title: 'b', why: 'gone' },
+      { title: 'c', why: 'gone' },
+      { title: 'd', why: 'locked' },
+    ]),
+    'Couldn\'t delete 4 sessions. "a": open; "b": gone; "c": gone; and 1 more',
+  );
 });

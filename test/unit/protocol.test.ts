@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseToHost } from '../../src/shared/protocol';
-import { A } from '../helpers/home';
+import { MAX_BULK, parseToHost, singleOf } from '../../src/shared/protocol';
+import { A, B } from '../helpers/home';
 
 test('webview messages: the known ones pass, checked field by field', () => {
   assert.deepEqual(parseToHost({ type: 'ready' }), { type: 'ready' });
@@ -50,4 +50,61 @@ test('webview messages: anything else is dropped', () => {
   ]) {
     assert.equal(parseToHost(m), undefined, JSON.stringify(m));
   }
+});
+
+test('webview messages: a bulk action takes session IDs, each once, and an account for move and copy', () => {
+  for (const action of ['open', 'archive', 'unarchive', 'delete', 'copyIds'])
+    assert.deepEqual(parseToHost({ type: 'bulk', action, ids: [A, B], account: 'work' }), {
+      type: 'bulk',
+      action,
+      ids: [A, B],
+    });
+  for (const action of ['move', 'copy'])
+    assert.deepEqual(parseToHost({ type: 'bulk', action, ids: [A], account: 'work' }), {
+      type: 'bulk',
+      action,
+      ids: [A],
+      account: 'work',
+    });
+  assert.deepEqual(
+    parseToHost({ type: 'bulk', action: 'archive', ids: [A, B, A, A.toUpperCase()] }),
+    { type: 'bulk', action: 'archive', ids: [A, B] },
+    'each session once',
+  );
+  for (const m of [
+    { type: 'bulk', action: 'archive', ids: [] },
+    { type: 'bulk', action: 'archive', ids: A },
+    { type: 'bulk', action: 'archive', ids: [A, '../etc'] },
+    { type: 'bulk', action: 'archive', ids: Array.from({ length: MAX_BULK + 1 }, () => A) },
+    { type: 'bulk', action: 'rename', ids: [A] },
+    { type: 'bulk', action: 'move', ids: [A] },
+    { type: 'bulk', action: 'copy', ids: [A], account: '../x' },
+  ])
+    assert.equal(parseToHost(m), undefined, JSON.stringify(m).slice(0, 80));
+});
+
+test('a bulk action on one session is that session’s own message', () => {
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'open', ids: [A] }), { type: 'open', id: A });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'unarchive', ids: [A] }), {
+    type: 'archive',
+    id: A,
+    archived: false,
+  });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'archive', ids: [A] }), {
+    type: 'archive',
+    id: A,
+    archived: true,
+  });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'delete', ids: [A] }), { type: 'delete', id: A });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'copyIds', ids: [A] }), { type: 'copyId', id: A });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'copy', ids: [A], account: 'work' }), {
+    type: 'copy',
+    id: A,
+    account: 'work',
+  });
+  assert.deepEqual(singleOf({ type: 'bulk', action: 'move', ids: [A], account: 'work' }), {
+    type: 'move',
+    id: A,
+    account: 'work',
+  });
 });

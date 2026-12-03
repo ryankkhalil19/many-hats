@@ -13,11 +13,13 @@ import { localFolders } from '../host';
 import { USAGE_PAGE } from '../text';
 import { removeAccount, addAccount, signIn } from '../commands/accounts';
 import { copySession, moveSession, newSession, openSession } from '../commands/tabs';
+import { runBulk } from '../commands/bulk';
 import { buildSidebarState, type KnownSession } from './state';
 import { projectDir } from '../../claude/paths';
 import { UserError } from '../../core/errors';
 import { extraOrUndefined } from '../../core/ids';
-import { parseToHost, type ToHost, type ToWebview } from '../../shared/protocol';
+import type { BulkTarget } from '../../services/bulk';
+import { parseToHost, singleOf, type ToHost, type ToWebview } from '../../shared/protocol';
 
 export const VIEW_ID = 'manyHats.sidebar';
 
@@ -147,6 +149,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     return s;
   }
 
+  /** The sessions of a bulk action this window still lists, in the order sent. */
+  private targets(ids: readonly string[]): BulkTarget[] {
+    return ids.flatMap((id) => {
+      const s = this.known.get(id.toLowerCase());
+      return s
+        ? [{ id, title: s.title, folder: s.folder, projectFolder: s.projectFolder, running: s.running }]
+        : [];
+    });
+  }
+
   private async onMessage(raw: unknown): Promise<void> {
     const m = parseToHost(raw);
     if (!m) return;
@@ -233,6 +245,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
       case 'notice':
         await vscode.commands.executeCommand(m.command);
         return false;
+      case 'bulk': {
+        // One session: exactly what its own menu does (a copy is named, then opened).
+        const single = m.ids.length === 1 ? singleOf(m) : undefined;
+        if (single) return this.handle(single);
+        return runBulk(app, m, this.targets(m.ids));
+      }
     }
   }
 }

@@ -1,5 +1,8 @@
 /** Clicks on the sidebar's buttons and rows, right-clicks, the search box, and focus moving onto a row. */
-import { openSession, showAccountMenu, showSessionMenu, startRename } from './actions';
+import { actionsFor, openSession, showAccountMenu, showSessionMenu, startRename } from './actions';
+import { checkGroup, checkRange, clearChecks, runBulk, showBulkMenu, toggleCheck } from './bulk';
+import type { BulkMenu } from './menuItems';
+import type { BulkAction } from '../shared/protocol';
 import { flush, refreshSessions, render } from './render';
 import { select } from './selection';
 import type { Sidebar } from './sidebar';
@@ -31,13 +34,30 @@ export function bindPointer(sb: Sidebar): void {
     const t = target.closest<HTMLElement>('[data-act]');
     const r = target.closest<HTMLElement>('.row');
     if (!t) {
-      if (r?.dataset.id && !sb.renaming) openSession(sb, r.dataset.id);
+      if (r?.dataset.id && !sb.renaming) clickRow(sb, e, r.dataset.id);
       return;
     }
     e.stopPropagation();
     const id = r?.dataset.id ?? '';
     const acct = t.dataset.account ?? '';
     switch (t.dataset.act) {
+      case 'check':
+        if (e.shiftKey) checkRange(sb, id);
+        else toggleCheck(sb, id);
+        break;
+      case 'checkGroup':
+        checkGroup(sb, t.dataset.group ?? '');
+        break;
+      case 'bulk':
+        if (t.getAttribute('aria-disabled') !== 'true') runBulk(sb, t.dataset.bulk as BulkAction);
+        break;
+      case 'bulkMenu':
+        showBulkMenu(sb, (t.dataset.menu ?? 'all') as BulkMenu, t, actionsFor(sb));
+        break;
+      case 'clearChecks':
+        clearChecks(sb);
+        rowFocus(sb);
+        break;
       case 'toggle': {
         const k = t.dataset.toggle ?? '';
         ui.collapsed[k] = !ui.collapsed[k];
@@ -98,6 +118,11 @@ export function bindPointer(sb: Sidebar): void {
     }
   });
 
+  app.addEventListener('mousedown', (e) => {
+    // ⇧-click checks a range: keep the browser from selecting text or moving focus first.
+    if (e.shiftKey && (e.target as HTMLElement).closest('.row')) e.preventDefault();
+  });
+
   app.addEventListener('contextmenu', (e) => {
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row');
     if (!r?.dataset.id || sb.renaming) return;
@@ -117,4 +142,21 @@ export function bindPointer(sb: Sidebar): void {
     const r = (e.target as HTMLElement).closest<HTMLElement>('.row');
     if (r && e.target === r && r.dataset.id && ui.selected !== r.dataset.id) select(sb, r.dataset.id, false);
   });
+}
+
+/**
+ * A click on a row: ⌘-click checks it, ⇧-click checks a range to it, and while any are checked a
+ * plain click checks it too. Otherwise it opens the session.
+ */
+function clickRow(sb: Sidebar, e: MouseEvent, id: string): void {
+  if (e.shiftKey) checkRange(sb, id);
+  else if (e.metaKey || e.ctrlKey || sb.ui.checked.length) toggleCheck(sb, id);
+  else openSession(sb, id);
+}
+
+/** After the bar that had focus goes, focus goes back to the list. */
+function rowFocus(sb: Sidebar): void {
+  const id = sb.ui.selected;
+  const r = id ? sb.app.querySelector<HTMLElement>(`.row[data-id="${CSS.escape(id)}"]`) : null;
+  (r ?? sb.app.querySelector<HTMLElement>('.row'))?.focus({ preventScroll: true });
 }

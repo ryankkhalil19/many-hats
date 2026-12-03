@@ -30,4 +30,8 @@ export const I = {
   ),
   warning: svg('<path d="M8 2.5 14 13H2zM8 6.5v3M8 11.3v.2"/>'),
   refresh: svg('<path d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5v3h-3"/>'),
+  close: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+  /** A checkbox's tick and its "some of them" dash; the box itself is CSS. */
+  tick: svg('<path d="m4.2 8.3 2.5 2.5 5-5.6"/>'),
+  dash: svg('<path d="M4.5 8h7"/>'),
 };

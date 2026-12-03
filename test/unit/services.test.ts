@@ -7,6 +7,14 @@ import { cliEnv, cliEnvArgs, findClaudeBinary, LOGIN_OVERRIDE_VARS } from '../..
 import { folderOfSession, projectDir } from '../../src/claude/paths';
 import { TranscriptReader } from '../../src/claude/transcripts';
 import { AccountsService } from '../../src/services/accounts';
+import {
+  archiveMany,
+  copyMany,
+  deleteMany,
+  moveMany,
+  openMany,
+  type BulkTarget,
+} from '../../src/services/bulk';
 import { NO_FOLDER_KEY, PickService, type TerminalEnv } from '../../src/services/pick';
 import { Scanner } from '../../src/services/scanner';
 import { SessionService } from '../../src/services/sessions';
@@ -632,6 +640,96 @@ test('rename, archive and delete (to the Trash, never while open)', async () => 
   assert.equal(w.assignments.get(A), undefined);
   w.live(process.pid, B, undefined);
   await assert.rejects(w.sessions.deleteSession(B, dir), /open/);
+});
+
+test('bulk: several sessions opened, archived, moved and deleted at once; open ones are kept from a delete; one failure doesn’t stop the rest', async () => {
+  const w = world();
+  const dir = projectDir(w.claude, '/code/app');
+  for (const id of [A, B, C]) w.talk(id);
+  const t = (id: string, title: string, running = false): BulkTarget => ({
+    id,
+    title,
+    folder: '/code/app',
+    projectFolder: dir,
+    running,
+  });
+  // B is open in this window.
+  w.platform.children = [401];
+  w.live(401, B, undefined);
+  await w.scanner.scan();
+  const all = [t(A, 'a'), t(B, 'b', true), t(C, 'c')];
+
+  assert.equal(archiveMany(w.sessions, all, true), 3);
+  assert.equal(archiveMany(w.sessions, all, true), 0, 'already archived: nothing changes');
+  assert.equal(archiveMany(w.sessions, [t(C, 'c')], false), 1);
+
+  assert.deepEqual(await openMany(w.sessions, all), { opened: 3, elsewhere: [], failed: [] });
+  assert.deepEqual(w.tabs.opened, [A, B, C], 'one after another, in the order given');
+
+  assert.deepEqual(await moveMany(w.sessions, all, 'work'), {
+    moved: 3,
+    here: ['b'],
+    elsewhere: [],
+    signedIn: true,
+    failed: [],
+  });
+  for (const id of [A, B, C]) assert.equal(w.assignments.accountOf(id), 'work');
+  const nowhere = await moveMany(w.sessions, all, 'nope');
+  assert.equal(nowhere.moved, 0);
+  assert.deepEqual(
+    nowhere.failed.map((f) => f.title),
+    ['a', 'b', 'c'],
+    'each failure is reported, and none stops the next',
+  );
+  assert.match(nowhere.failed[0]?.why ?? '', /no account "nope"/);
+
+  // B is listed as closed here, but it's open: Many Hats still won't delete it.
+  const out = await deleteMany(w.sessions, [t(A, 'a'), t(B, 'b'), t(C, 'c', true)]);
+  assert.deepEqual(out.deleted, ['a']);
+  assert.deepEqual(out.open, ['c'], 'open: kept, never tried');
+  assert.deepEqual(
+    out.failed.map((f) => f.title),
+    ['b'],
+  );
+  assert.equal(fs.existsSync(path.join(dir, `${A}.jsonl`)), false, 'to the Trash');
+  assert.equal(fs.existsSync(path.join(dir, `${C}.jsonl`)), true);
+});
+
+test('bulk copy: each named after its original, one at a time, and it can stop between them', async () => {
+  const w = world();
+  w.talk(A);
+  w.talk(B);
+  const dir = projectDir(w.claude, '/code/app');
+  const t = (id: string, title: string): BulkTarget => ({
+    id,
+    title,
+    folder: '/code/app',
+    projectFolder: dir,
+    running: false,
+  });
+  const seen: string[] = [];
+  const out = await copyMany(w.sessions, [t(A, 'Fix the bug'), t(B, 'Spike')], 'work', {
+    before: (x, i) => seen.push(`${i}:${x.title}`),
+  });
+  assert.deepEqual(seen, ['0:Fix the bug', '1:Spike']);
+  assert.deepEqual(
+    out.copies.map((c) => c.name),
+    ['Fix the bug (copy)', 'Spike (copy)'],
+  );
+  assert.equal(out.stopped, false);
+  assert.equal(w.copyRuns.length, 2);
+  for (const c of out.copies) assert.equal(w.assignments.accountOf(c.id), 'work');
+
+  let asked = 0;
+  const stopped = await copyMany(w.sessions, [t(A, 'One'), t(B, 'Two')], 'work', { stop: () => asked++ > 0 });
+  assert.equal(stopped.copies.length, 1, 'stopped before the second');
+  assert.equal(stopped.stopped, true);
+  const missing = await copyMany(w.sessions, [t(C, 'Never saved'), t(A, 'Saved')], 'work');
+  assert.deepEqual(
+    missing.failed.map((f) => f.title),
+    ['Never saved'],
+  );
+  assert.equal(missing.copies.length, 1, 'and the next one is still copied');
 });
 
 test('accounts: create links and remembers the email; sign-in runs claude auth login for exactly that folder', () => {

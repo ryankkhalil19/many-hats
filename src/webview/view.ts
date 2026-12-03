@@ -3,6 +3,7 @@
  * sections, filter, search, hidden limits). No DOM here, so it's tested under Node.
  */
 import { I } from './icons';
+import { groupCheck, sessionsText } from './checks';
 import { agoLong, ago, avatarLetter, esc, highlight, hue, labelOf, resetText } from './format';
 import type { AccountView, Notice, SessionView, SidebarState, UsageLimit } from '../shared/protocol';
 
@@ -15,6 +16,8 @@ export interface UiState {
   selected: string | null;
   /** Per-model limit rows hidden by the user, by "<account>:<label>". Account names can't contain ":". */
   hiddenLimits: Record<string, boolean>;
+  /** Sessions checked for a bulk action (checks.ts). Never kept across reloads of the view. */
+  checked: string[];
 }
 
 const FILTERS: readonly string[] = ['all', 'open', 'archived'] satisfies Filter[];
@@ -28,6 +31,7 @@ export function restoreUi(saved: unknown): UiState {
     query: typeof s.query === 'string' ? s.query : '',
     selected: typeof s.selected === 'string' ? s.selected : null,
     hiddenLimits: flags(s.hiddenLimits),
+    checked: [],
   };
 }
 
@@ -300,12 +304,19 @@ function group(
   const add = a?.signedIn
     ? `<button class="icon-btn" data-act="new" data-account="${esc(g.name)}" title="New session on ${esc(label)}" aria-label="New session on ${esc(label)}">${I.plus}</button>`
     : '';
+  const ids = g.items.map((s) => s.id);
+  const checked = groupCheck(ids, ui.checked);
+  const all = g.items.length === 1 ? 'its session' : `all ${g.items.length} sessions`;
+  const check = `<button class="icon-btn group-check" role="checkbox" aria-checked="${{ none: 'false', some: 'mixed', all: 'true' }[checked]}"
+        data-act="checkGroup" data-group="${esc(g.name ?? '')}" data-key="${esc(`check:${key}`)}"
+        title="${checked === 'all' ? 'Unselect' : 'Select'} ${all}${g.name === null ? '' : ` on ${esc(label)}`} (⌘A)"
+        aria-label="Select ${all} ${g.name === null ? 'not linked to an account' : `on ${esc(label)}`}"><span class="box ${checked}">${checked === 'some' ? I.dash : I.tick}</span></button>`;
   return `<div class="group${open ? '' : ' collapsed'}" role="listitem">
       <div class="group-head" role="button" tabindex="-1" aria-expanded="${open}" data-act="toggle" data-toggle="${esc(key)}" data-key="${esc(key)}" title="${esc(tip)}">
         <span class="chev">${I.chevron}</span>${avatar}
         <span class="group-title">${esc(label)}</span>
         ${sub ? `<span class="group-sub">${esc(sub)}</span>` : ''}
-        <span class="count">${g.items.length}</span><span class="spacer"></span>${add}
+        <span class="count">${g.items.length}</span><span class="spacer"></span>${check}${add}
       </div>
       <div class="rows" role="list">${g.items.map((s) => row(state, ui, s, now)).join('')}</div>
     </div>`;
@@ -320,11 +331,12 @@ export function row(state: SidebarState, ui: UiState, s: SessionView, now = Date
     none: '',
   }[dot];
   const sel = ui.selected === s.id;
+  const checked = ui.checked.includes(s.id);
   const chip = s.movingTo
     ? `<span class="chip" title="Moves to ${esc(labelOf(account(state, s.movingTo)))} when it next starts">→ ${esc(s.movingTo)}</span>`
     : '';
-  return `<div class="row${sel ? ' selected' : ''}" role="listitem" tabindex="-1" data-id="${esc(s.id)}" data-key="session:${esc(s.id)}" aria-label="${esc(s.title)}${status ? `, ${status}` : ''}">
-      <span class="dot ${dot}"${status ? ` title="${esc(status)}"` : ''}></span>
+  return `<div class="row${sel ? ' selected' : ''}${checked ? ' checked' : ''}" role="listitem" tabindex="-1" data-id="${esc(s.id)}" data-key="session:${esc(s.id)}" aria-label="${esc(s.title)}${status ? `, ${status}` : ''}${checked ? ', selected' : ''}">
+      <span class="mark"><span class="dot ${dot}"${status ? ` title="${esc(status)}"` : ''}></span><span class="box${checked ? ' all' : ''}" data-act="check" title="${checked ? 'Unselect' : 'Select'} (Space; ⇧-click selects a range)" aria-hidden="true">${I.tick}</span></span>
       <span class="title" title="${esc(s.title)}">${highlight(s.title, ui.query)}</span>
       ${chip}
       <span class="time" title="Last activity ${esc(new Date(s.updatedAt).toLocaleString())}">${ago(s.updatedAt, now)}</span>
@@ -334,5 +346,42 @@ export function row(state: SidebarState, ui: UiState, s: SessionView, now = Date
         <button class="icon-btn" data-act="${s.archived ? 'unarchive' : 'archive'}" title="${s.archived ? 'Unarchive' : 'Archive'}" aria-label="${s.archived ? 'Unarchive' : 'Archive'}">${s.archived ? I.unarchive : I.archive}</button>
         <button class="icon-btn" data-act="sessionMenu" title="More actions" aria-label="More actions" aria-haspopup="menu">${I.more}</button>
       </span>
+    </div>`;
+}
+
+/**
+ * The bar under the list while sessions are checked: how many, what can be done to all of them at
+ * once, and a way out. Copy comes before Move, as in the menus.
+ */
+export function bulkBar(state: SidebarState, ui: UiState): string {
+  const chosen = state.sessions.filter((s) => ui.checked.includes(s.id));
+  const n = chosen.length;
+  if (!n) return '';
+  const what = sessionsText(n);
+  const allArchived = chosen.every((s) => s.archived);
+  const open = chosen.filter((s) => s.running).length;
+  const btn = (act: string, attrs: string, title: string, icon: string, extra = ''): string =>
+    `<button class="icon-btn${extra}" data-act="${act}" ${attrs} title="${esc(title)}" aria-label="${esc(title)}">${icon}</button>`;
+  return `<div class="bulkbar" role="toolbar" aria-label="Selected sessions">
+      <span class="bulk-count" role="status">${n} selected</span><span class="spacer"></span>
+      ${btn('bulk', 'data-bulk="open"', `Open ${what} in tabs`, I.open)}
+      ${
+        allArchived
+          ? btn('bulk', 'data-bulk="unarchive"', `Unarchive ${what}`, I.unarchive)
+          : btn('bulk', 'data-bulk="archive"', `Archive ${what}`, I.archive)
+      }
+      ${btn('bulkMenu', 'data-menu="copy" aria-haspopup="menu"', `Copy ${what} to an account…`, I.duplicate)}
+      ${btn('bulkMenu', 'data-menu="move" aria-haspopup="menu"', `Move ${what} to an account…`, I.move)}
+      ${btn(
+        'bulk',
+        `data-bulk="delete"${open === n ? ' aria-disabled="true"' : ''}`,
+        open === n
+          ? `Close ${n === 1 ? 'it' : 'them'} before deleting`
+          : `Delete ${sessionsText(n - open)}…${open ? ` (${open} open: kept)` : ''}`,
+        I.trash,
+        ' danger',
+      )}
+      ${btn('bulkMenu', 'data-menu="all" aria-haspopup="menu"', 'More actions', I.more)}
+      ${btn('clearChecks', '', 'Clear the selection (Escape)', I.close)}
     </div>`;
 }

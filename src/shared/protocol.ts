@@ -75,6 +75,16 @@ export interface SidebarState {
 
 export type ToWebview = { type: 'state'; state: SidebarState };
 
+/** What can be done to several sessions at once; move and copy go to an account. */
+export type BulkAction = 'open' | 'archive' | 'unarchive' | 'delete' | 'copyIds' | 'move' | 'copy';
+
+/** The most sessions one bulk action takes: more than a folder's list will hold. */
+export const MAX_BULK = 500;
+
+export type BulkMessage =
+  | { type: 'bulk'; action: Exclude<BulkAction, 'move' | 'copy'>; ids: string[] }
+  | { type: 'bulk'; action: 'move' | 'copy'; ids: string[]; account: string };
+
 export type ToHost =
   | { type: 'ready' }
   | { type: 'refresh' }
@@ -92,7 +102,8 @@ export type ToHost =
   | { type: 'refreshUsage'; account: string }
   | { type: 'usageDetails' }
   | { type: 'copyId'; id: string }
-  | { type: 'notice'; command: string };
+  | { type: 'notice'; command: string }
+  | BulkMessage;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCOUNT = /^(default|[a-z0-9][a-z0-9_-]{0,31})$/;
@@ -100,6 +111,39 @@ const COMMAND = /^manyHats\.[A-Za-z]+$/;
 
 const str = (v: unknown, re: RegExp): string | undefined =>
   typeof v === 'string' && re.test(v) ? v : undefined;
+
+/** Session ids, each once, in the order given: undefined if any isn't one, or there are none or too many. */
+function sessionIds(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_BULK) return undefined;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const x of v) {
+    const id = str(x, UUID);
+    if (!id) return undefined;
+    if (seen.has(id.toLowerCase())) continue;
+    seen.add(id.toLowerCase());
+    ids.push(id);
+  }
+  return ids;
+}
+
+function parseBulk(o: Record<string, unknown>, account: string | undefined): BulkMessage | undefined {
+  const ids = sessionIds(o.ids);
+  if (!ids) return undefined;
+  switch (o.action) {
+    case 'open':
+    case 'archive':
+    case 'unarchive':
+    case 'delete':
+    case 'copyIds':
+      return { type: 'bulk', action: o.action, ids };
+    case 'move':
+    case 'copy':
+      return account ? { type: 'bulk', action: o.action, ids, account } : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** A message from the webview, checked field by field; undefined if it isn't one the extension knows. */
 export function parseToHost(m: unknown): ToHost | undefined {
@@ -139,7 +183,29 @@ export function parseToHost(m: unknown): ToHost | undefined {
       const command = str(o.command, COMMAND);
       return command ? { type: 'notice', command } : undefined;
     }
+    case 'bulk':
+      return parseBulk(o, account);
     default:
       return undefined;
+  }
+}
+
+/** A bulk action on one session, as that session's own message. */
+export function singleOf(m: BulkMessage): ToHost | undefined {
+  const id = m.ids[0];
+  if (!id) return undefined;
+  switch (m.action) {
+    case 'open':
+      return { type: 'open', id };
+    case 'archive':
+    case 'unarchive':
+      return { type: 'archive', id, archived: m.action === 'archive' };
+    case 'delete':
+      return { type: 'delete', id };
+    case 'copyIds':
+      return { type: 'copyId', id };
+    case 'move':
+    case 'copy':
+      return { type: m.action, id, account: m.account };
   }
 }

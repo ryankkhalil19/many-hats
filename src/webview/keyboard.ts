@@ -1,9 +1,12 @@
 /**
  * The keys. In the session list: the arrows, Home and End move; Enter opens; F2 renames; Delete or
- * ⌘⌫ deletes; the context-menu key or ⇧F10 opens the menu. In the search box: ↓ goes to the list,
- * Escape clears. Enter or Space on a section or group heading folds it.
+ * ⌘⌫ deletes; the context-menu key or ⇧F10 opens the menu. Space checks a session for a bulk
+ * action, ⇧-arrows check a range, ⌘A checks the account's sessions (again: every one on screen),
+ * and Escape clears them; with sessions checked, Delete deletes them all. In the search box: ↓
+ * goes to the list, Escape clears. Enter or Space on a section or group heading folds it.
  */
 import { openSession, showSessionMenu, startRename } from './actions';
+import { checkAll, checkRange, clearChecks, runBulk, toggleCheck } from './bulk';
 import { refreshSessions } from './render';
 import { rows, select, stepFocus } from './selection';
 import type { Sidebar } from './sidebar';
@@ -53,9 +56,24 @@ const STEPS = new Map([
 
 function rowKeys(sb: Sidebar, e: KeyboardEvent, r: HTMLElement, id: string): void {
   const step = STEPS.get(e.key);
+  const checking = sb.ui.checked.length > 0;
   if (step !== undefined) {
     e.preventDefault();
     stepFocus(sb, r, step);
+    const to = sb.ui.selected;
+    if (e.shiftKey && to) checkRange(sb, to, id);
+  } else if (e.key === ' ') {
+    e.preventDefault();
+    toggleCheck(sb, id);
+  } else if (e.key === 'a' && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    checkAll(sb, id);
+  } else if (e.key === 'Escape' && checking) {
+    e.preventDefault();
+    clearChecks(sb);
+  } else if (checking && (e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey))) {
+    e.preventDefault();
+    runBulk(sb, 'delete');
   } else if (e.key === 'Enter') {
     e.preventDefault();
     openSession(sb, id);

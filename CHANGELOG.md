@@ -4,6 +4,20 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- **Act on many sessions at once.** Check sessions in the sidebar, then open, archive or unarchive, copy to an account, move to an account, or delete them all together, or copy their IDs.
+  - **With the mouse:** hover a session for its checkbox, ⌘-click to check one, ⇧-click for a range, or use an account's checkbox to check all of its sessions. While any are checked, a click checks rather than opens.
+  - **With the keyboard:** Space checks the focused session, ⇧↑/⇧↓ extend the range, ⌘A checks the account's sessions (press it again for every session on screen), and Escape clears the checks.
+  - **The bar:** a bar under the list holds the actions, and a right-click on a checked session gives the same menu.
+  - **Safeguards:** Many Hats asks once before deleting and skips sessions that are open. Copies are named after their originals and can be stopped partway.
+
+### Changed
+
+- **Copy to account now comes before Move to account** in a session's menu.
+
 ## [1.0.3] - 2026-11-20
 
 ### Fixed
@@ -78,7 +92,8 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.3...v1.2.0
 [1.0.3]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.0...v1.0.1

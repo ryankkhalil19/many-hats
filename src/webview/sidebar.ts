@@ -21,6 +21,9 @@ export class Sidebar {
   readonly renames = new PendingRenames();
   /** A mouse button is down in the sidebar: rendering now would replace what it's clicking. */
   pressing = false;
+  /** Where a ⇧-range of checked sessions starts, and what was checked before it (bulk.ts). */
+  anchor: string | null = null;
+  rangeBase: string[] = [];
   /** Collapsed sections, filter, search, selection, hidden limits: kept across reloads of the view. */
   readonly ui: UiState;
   readonly menus: Menus;

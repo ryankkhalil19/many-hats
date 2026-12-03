@@ -105,12 +105,13 @@ test(
       'Rename',
       'Archive',
       'Copy session ID',
-      '# Move to account',
-      'you@example.com [off]',
-      'you@work.example',
-      'you@client.example',
+      'Select',
       '# Copy to account',
       'you@example.com',
+      'you@work.example',
+      'you@client.example',
+      '# Move to account',
+      'you@example.com [off]',
       'you@work.example',
       'you@client.example',
       'Delete (close it first) [off]',
@@ -395,3 +396,119 @@ test('the account menu offers Remove only for extra accounts', { skip }, async (
   await page.click(await menuItem('Remove account…'));
   assert.deepEqual(await posted(), [{ type: 'removeAccount', account: 'work' }]);
 });
+
+const checkedIds = () => page.eval(`[...document.querySelectorAll('.row.checked')].map((r) => r.dataset.id)`);
+const barText = () => page.eval(`document.querySelector('.bulk-count')?.textContent ?? null`);
+const groupCheckOf = (name) =>
+  page.eval(
+    `document.querySelector('[data-act="checkGroup"][data-group="${name}"]').getAttribute('aria-checked')`,
+  );
+
+test(
+  'several sessions: ⌘-click, ⇧-click and an account’s checkbox check them; the bar acts on all of them at once',
+  { skip },
+  async () => {
+    await forget();
+    await page.click(`${row(3)} .title`, { modifiers: ['meta'] });
+    assert.deepEqual(await checkedIds(), [id(3)], '⌘-click checks it');
+    assert.deepEqual(await posted(), [], 'and doesn’t open it');
+    assert.equal(await barText(), '1 selected');
+    assert.ok(await page.eval(`document.querySelector('#groups').classList.contains('selecting')`));
+
+    await page.click(`${row(4)} .title`, { modifiers: ['shift'] });
+    assert.deepEqual(await checkedIds(), [3, 6, 2, 4].map(id), '⇧-click: everything from 3 to 4 on screen');
+    assert.equal(await groupCheckOf('work'), 'mixed');
+
+    await page.click(`${row(7)} .title`);
+    assert.deepEqual(await posted(), [], 'while checking, a click checks rather than opens');
+    assert.ok((await checkedIds()).includes(id(7)));
+    await page.click(`${row(3)} [data-act="check"]`);
+    assert.ok(!(await checkedIds()).includes(id(3)), 'its checkbox unchecks it');
+
+    await page.hover('[data-act="checkGroup"][data-group="work"]');
+    await page.click('[data-act="checkGroup"][data-group="work"]');
+    assert.equal(await groupCheckOf('work'), 'true', 'the account’s checkbox: all of its sessions');
+    assert.deepEqual(await checkedIds(), [6, 2, 4, 5, 7].map(id));
+    await page.click('[data-act="checkGroup"][data-group="work"]');
+    assert.equal(await groupCheckOf('work'), 'false', 'again: none of them');
+    await page.click('[data-act="checkGroup"][data-group="work"]');
+
+    // The bar: Copy before Move, and each goes to an account, for every checked session at once.
+    const order = await page.eval(
+      `[...document.querySelectorAll('.bulkbar [data-act]')].map((b) => b.dataset.bulk ?? b.dataset.menu ?? b.dataset.act)`,
+    );
+    assert.deepEqual(order, ['open', 'archive', 'copy', 'move', 'delete', 'all', 'clearChecks']);
+    await forget();
+    await page.click('.bulkbar [data-menu="copy"]');
+    await page.until(`document.querySelector('.menu')`);
+    assert.equal((await menuLabels())[0], '# Copy 5 sessions to account');
+    await page.click(await menuItem('you@client.example'));
+    assert.deepEqual(await posted(), [
+      { type: 'bulk', action: 'copy', ids: [6, 2, 4, 5, 7].map(id), account: 'client' },
+    ]);
+    assert.equal(await barText(), null, 'done: nothing checked any more');
+    await page.until(
+      `[...document.querySelectorAll('.row .title')].filter((t) => t.textContent.endsWith(' (copy)')).length === 5`,
+    );
+
+    // Right-click on one of several checked sessions: the menu for all of them.
+    await page.click(`${row(3)} .title`, { modifiers: ['meta'] });
+    await page.click(`${row(4)} .title`, { modifiers: ['meta'] });
+    const { x, y } = await page.centre(`${row(4)} .title`);
+    await page.click({ x, y }, { button: 'right' });
+    await page.until(`document.querySelector('.menu')`);
+    const labels = await menuLabels();
+    assert.equal(labels[0], 'Open 2 sessions in tabs');
+    assert.ok(
+      labels.indexOf('# Copy 2 sessions to account') < labels.indexOf('# Move 2 sessions to account'),
+    );
+    assert.equal(labels.at(-1), 'Delete 2 sessions…');
+    await forget();
+    await page.click(await menuItem('Archive 2 sessions'));
+    assert.deepEqual(await posted(), [{ type: 'bulk', action: 'archive', ids: [3, 4].map(id) }]);
+    await page.until(`!document.querySelector(${json(row(3))}) && !document.querySelector(${json(row(4))})`);
+    assert.equal(await barText(), null);
+  },
+);
+
+test(
+  'several sessions by keyboard: Space, ⇧-arrows, ⌘A for the account (again: all), Escape, and Delete for all',
+  { skip },
+  async () => {
+    await page.click('[data-role="search"]');
+    await page.key('ArrowDown');
+    assert.equal(await focusedId(), id(1));
+    await page.key(' ');
+    assert.deepEqual(await checkedIds(), [id(1)]);
+    assert.equal(await focusedId(), id(1), 'focus stays on the row');
+    await page.key('ArrowDown', ['shift']);
+    assert.deepEqual(await checkedIds(), [1, 3].map(id));
+    assert.equal(await focusedId(), id(3));
+    await page.key('Escape');
+    assert.deepEqual(await checkedIds(), []);
+
+    await page.key('a', ['meta']);
+    assert.deepEqual(await checkedIds(), [1, 3, 6].map(id), '⌘A: the account’s sessions');
+    await page.key('a', ['meta']);
+    assert.deepEqual(await checkedIds(), [1, 3, 6, 2, 4, 5, 7].map(id), 'again: every one on screen');
+    assert.equal(await barText(), '7 selected');
+    assert.match(
+      await page.eval(`document.querySelector('.bulkbar [data-bulk="delete"]').title`),
+      /Delete 3 sessions… \(4 open: kept\)/,
+    );
+
+    // Searching narrows what's checked to what's on screen.
+    await page.click('[data-role="search"]');
+    await page.type('report');
+    assert.deepEqual(await checkedIds(), [id(6)]);
+    assert.equal(await barText(), '1 selected');
+    await page.key('Escape');
+    assert.deepEqual(await checkedIds(), [id(6)], 'clearing the search doesn’t bring the others back');
+
+    await page.click(`${row(4)} .title`, { modifiers: ['meta'] });
+    await page.key('ArrowDown', []);
+    await forget();
+    await page.key('Delete');
+    assert.deepEqual(await posted(), [{ type: 'bulk', action: 'delete', ids: [6, 4].map(id) }]);
+  },
+);

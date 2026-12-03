@@ -1,4 +1,5 @@
 /** What the user can do to a session or an account: open it, rename it in place, and the pop-up menus. */
+import { clearChecks, runBulk, showBulkMenu, toggleCheck } from './bulk';
 import { accountMenuItems, sessionMenuItems, type MenuActions } from './menuItems';
 import { flush } from './render';
 import { rowOf, select } from './selection';
@@ -56,10 +57,13 @@ export function startRename(sb: Sidebar, id: string): void {
   input.addEventListener('click', (e) => e.stopPropagation());
 }
 
-const actionsFor = (sb: Sidebar): MenuActions => ({
+export const actionsFor = (sb: Sidebar): MenuActions => ({
   post: (m) => sb.post(m),
   open: (id) => openSession(sb, id),
   rename: (id) => startRename(sb, id),
+  check: (id) => toggleCheck(sb, id),
+  bulk: (action, account) => runBulk(sb, action, account),
+  clearChecks: () => clearChecks(sb),
 });
 
 export function showSessionMenu(
@@ -71,6 +75,11 @@ export function showSessionMenu(
   const s = sb.session(id);
   if (!s || !sb.state) return;
   select(sb, id, false);
+  // On one of several checked sessions, the menu is for all of them.
+  if (sb.ui.checked.length > 1 && sb.ui.checked.includes(id)) {
+    showBulkMenu(sb, 'all', anchor, actionsFor(sb), point);
+    return;
+  }
   sb.menus.open(sessionMenuItems(sb.state, s, actionsFor(sb)), anchor, point);
 }
 

@@ -1,8 +1,18 @@
 /** Puts the state on screen. The markup comes from view.ts; this file places it and keeps focus. */
 import { I } from './icons';
+import { pruned } from './checks';
 import { esc, labelOf } from './format';
 import { roving } from './selection';
-import { account, card, filterTabs, notices, sectionHead, sessionGroups } from './view';
+import {
+  account,
+  bulkBar,
+  card,
+  filterTabs,
+  notices,
+  sectionHead,
+  sessionGroups,
+  visibleSessions,
+} from './view';
 import type { Sidebar } from './sidebar';
 import type { SidebarState } from '../shared/protocol';
 
@@ -18,6 +28,7 @@ function mount(sb: Sidebar): void {
             <div class="seg" id="seg" role="tablist" aria-label="Which sessions"></div>
           </div>
           <div class="groups" id="groups" role="list"></div>
+          <div id="bulk"></div>
         </div>
       </section>`;
   const search = sb.app.querySelector<HTMLInputElement>('[data-role="search"]');
@@ -34,10 +45,7 @@ export function render(sb: Sidebar): void {
     return;
   }
   if (!app.querySelector('#sec-accounts')) mount(sb);
-  const scroller = document.scrollingElement;
-  const scroll = scroller?.scrollTop ?? 0;
-  const focusKey = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset
-    .key;
+  const kept = keep();
 
   part(sb, '#notices').innerHTML = notices(state.notices);
   const accSec = part(sb, '#sec-accounts');
@@ -56,9 +64,23 @@ export function render(sb: Sidebar): void {
 
   renderSessions(sb, state);
   finish(sb);
-  if (scroller) scroller.scrollTop = scroll;
-  if (focusKey)
-    app.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  kept(app);
+}
+
+/**
+ * Where the view is scrolled and which element has focus, before markup is replaced.
+ * @returns puts them back
+ */
+function keep(): (app: HTMLElement) => void {
+  const scroller = document.scrollingElement;
+  const scroll = scroller?.scrollTop ?? 0;
+  const focusKey = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset
+    .key;
+  return (app) => {
+    if (scroller) scroller.scrollTop = scroll;
+    if (focusKey)
+      app.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  };
 }
 
 function renderSessions(sb: Sidebar, state: SidebarState): void {
@@ -73,14 +95,25 @@ function renderSessions(sb: Sidebar, state: SidebarState): void {
     `<button class="icon-btn" data-act="new" data-account="${esc(state.pick)}" title="New session on ${esc(pickLabel)}" aria-label="New session">${I.plus}</button>`,
   );
   part(sb, '#seg').innerHTML = filterTabs(state, ui);
-  part(sb, '#groups').innerHTML = sessionGroups(state, ui);
+  // Only sessions on screen stay checked: an action never reaches one the user can't see.
+  if (ui.checked.length)
+    ui.checked = pruned(
+      ui.checked,
+      visibleSessions(state, ui).map((s) => s.id),
+    );
+  const groups = part(sb, '#groups');
+  groups.innerHTML = sessionGroups(state, ui);
+  groups.classList.toggle('selecting', ui.checked.length > 0);
+  part(sb, '#bulk').innerHTML = bulkBar(state, ui);
 }
 
-/** Re-renders only the sessions, after the filter or the search changed. */
+/** Re-renders only the sessions, after the filter, the search or the checked sessions changed. */
 export function refreshSessions(sb: Sidebar): void {
   if (!sb.state) return;
+  const kept = keep();
   renderSessions(sb, sb.state);
   finish(sb);
+  kept(sb.app);
 }
 
 /** Bar widths and avatar colours are set from script: the page's CSP allows no inline styles in markup. */

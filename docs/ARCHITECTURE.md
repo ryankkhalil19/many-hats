@@ -190,6 +190,8 @@ webview/main.ts        entry: wires the parts below, then says it's ready
         view.ts        the markup, as pure functions of the state
         render.ts      puts the markup on screen and keeps scroll and focus
         selection.ts   the selected row, and roving focus (the list is one tab stop)
+        checks.ts      sessions checked for a bulk action, as pure functions
+        bulk.ts        keeps the checks on screen and sends the bulk action
         actions.ts     open, rename in place, and the menus
         menuItems.ts   what each menu offers, as pure functions
         menu.ts        the pop-up menu widget
@@ -204,7 +206,13 @@ Each state replaces the sidebar's markup, so a state never lands in the middle o
 
 The UI's own choices are kept in the webview's saved state, per window: collapsed sections and groups, minimized account cards (`card:<account>`), hidden per-model limits, the filter and the search.
 
-**Tests:** the pure parts (`view.ts`, `menuItems.ts`, `renames.ts`, `format.ts`) have unit tests. `test/webview/` drives the whole sidebar in headless Chrome against `tools/preview`, whose stand-in extension answers like the real one. Both of the races above have a test that reproduces them on demand.
+**Bulk actions.** Sessions checked in the sidebar go to the extension as one `bulk` message: the action and up to 500 session IDs, each once, in the list's order. These rules keep a bulk action safe:
+
+- **Only what's on screen.** A session the filter or the search hides is unchecked, so an action never reaches one the user can't see.
+- **One session is not a bulk action.** It's turned into that session's own message (`singleOf`), so a lone copy is still named and opened.
+- **One answer for all of them.** `services/bulk.ts` does each session in turn, and a failure doesn't stop the rest. `ui/commands/bulk.ts` asks once before deleting, or before opening more than 5 tabs, and reports once. A delete keeps sessions that are open, as a single delete would. Copies are named after their originals ("… (copy)") and aren't opened, and the progress notification can stop them between copies.
+
+**Tests:** the pure parts (`view.ts`, `menuItems.ts`, `checks.ts`, `renames.ts`, `format.ts`) have unit tests. `test/webview/` drives the whole sidebar in headless Chrome against `tools/preview`, whose stand-in extension answers like the real one. Both of the races above have a test that reproduces them on demand.
 
 ## Releases
 

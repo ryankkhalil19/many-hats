@@ -24,7 +24,8 @@ Maybe you have a work account and a personal one, or one account per client. Cla
 - **A tab per account.** Start a new Claude Code tab on any account, or pick the account new tabs start on.
 - **Sessions remember their account.** A conversation reopens on the account it belongs to, whether you restore it after a reload, open it from history or open it in another window.
 - **Every account at a glance.** The sidebar shows each account's plan and usage windows (5-hour, weekly, per model), and when each one resets. While it's open, the figures stay current: Many Hats has Claude Code check each account every 15 minutes, and ↻ checks right away. Minimize a card to one line of usage when you only need the numbers.
-- **Your sessions, grouped by account.** Search, open, rename, archive, delete, move a session to another account, or copy it to one.
+- **Your sessions, grouped by account.** Search, open, rename, archive, delete, copy a session to another account, or move it to one.
+- **Many sessions at once.** Check sessions (⌘-click, ⇧-click for a range, or an account's checkbox for all of its sessions), then open, archive, copy, move or delete them together. Many Hats asks once and skips any that are open when deleting.
 - **Safe by design.**
   - Many Hats never reads or stores your login tokens. Each account signs in through Claude Code's own `claude auth login`.
   - Many Hats itself makes no network calls and has no telemetry. To refresh an account's usage, it runs Claude Code's own `/usage` for that account (with your hooks and MCP servers off and no session saved), and Claude Code fetches the figures with that account's login.

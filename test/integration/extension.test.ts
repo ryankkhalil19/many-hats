@@ -8,6 +8,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { projectDir } from '../../src/claude/paths';
+import type { BulkTarget } from '../../src/services/bulk';
+import { runBulk } from '../../src/ui/commands/bulk';
 import type { TestApi } from '../../src/extension';
 
 const ID = 'ryankkhalil19.many-hats';
@@ -187,6 +189,31 @@ suite('Many Hats in a real editor', () => {
           .some((l) => /account=default via=pick/.test(l)),
       30_000,
       'a plain new tab',
+    );
+  });
+
+  test('bulk: several sessions archived, moved and their IDs copied at once', async () => {
+    if (!api.app.store.exists('work')) api.app.accounts.create('work');
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    assert.ok(folder, 'the test editor has a folder');
+    const dir = projectDir(api.app.store.defaultDir, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const ids = ['55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666'];
+    const targets: BulkTarget[] = ids.map((id, i) => {
+      fs.writeFileSync(path.join(dir, `${id}.jsonl`), conversation(id));
+      return { id, title: `Bulk ${i}`, folder, projectFolder: dir, running: false };
+    });
+    assert.equal(await runBulk(api.app, { type: 'bulk', action: 'archive', ids }, targets), false);
+    for (const id of ids) assert.equal(api.app.archive.has(id), true);
+    await runBulk(api.app, { type: 'bulk', action: 'unarchive', ids }, targets);
+    for (const id of ids) assert.equal(api.app.archive.has(id), false);
+    await runBulk(api.app, { type: 'bulk', action: 'move', ids, account: 'work' }, targets);
+    for (const id of ids) assert.equal(api.app.assignments.accountOf(id), 'work');
+    assert.equal(await runBulk(api.app, { type: 'bulk', action: 'copyIds', ids }, targets), true);
+    assert.equal(await vscode.env.clipboard.readText(), ids.join('\n'));
+    await assert.rejects(
+      runBulk(api.app, { type: 'bulk', action: 'archive', ids }, []),
+      /aren’t in this window’s list/,
     );
   });
 

@@ -49,6 +49,7 @@ const KEY_CODES = {
   F2: 113,
   F10: 121,
   ' ': 32,
+  a: 65,
 };
 const MODIFIERS = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
 
@@ -175,21 +176,37 @@ export async function openPage({ width = 320, height = 1100, scale = 2, chrome =
       const { x, y } = await page.centre(selector);
       await page.move(x, y);
     },
-    /** A real click (press and release) on the element, or at a point. */
-    async click(target, { button = 'left' } = {}) {
-      await page.down(target, { button });
-      await page.up({ button });
+    /** A real click (press and release) on the element, or at a point, with modifiers such as ['meta']. */
+    async click(target, { button = 'left', modifiers = [] } = {}) {
+      await page.down(target, { button, modifiers });
+      await page.up({ button, modifiers });
     },
     /** Presses a mouse button on the element, or at a point, and holds it. */
-    async down(target, { button = 'left' } = {}) {
+    async down(target, { button = 'left', modifiers = [] } = {}) {
       const { x, y } = typeof target === 'string' ? await page.centre(target) : target;
       await page.move(x, y);
-      await cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
+      const mods = modifiers.reduce((m, k) => m | MODIFIERS[k], 0);
+      await cmd('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x,
+        y,
+        button,
+        clickCount: 1,
+        modifiers: mods,
+      });
     },
     /** Releases the button where the pointer is. */
-    async up({ button = 'left' } = {}) {
+    async up({ button = 'left', modifiers = [] } = {}) {
       const { x, y } = page.pointer;
-      await cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+      const mods = modifiers.reduce((m, k) => m | MODIFIERS[k], 0);
+      await cmd('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button,
+        clickCount: 1,
+        modifiers: mods,
+      });
     },
     /** A key press, such as 'ArrowDown' or 'Enter', with modifiers such as ['meta']. */
     async key(key, modifiers = []) {
