@@ -17,7 +17,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { UserError } from '../core/errors';
 import { writeFileAtomic } from '../infra/atomicFile';
-import { ensureDir, readTextOrUndefined } from '../infra/fsx';
+import { ensureDir, readTextOrUndefined, statOrUndefined } from '../infra/fsx';
 
 export const DATA_DIR_NAME = '.many-hats';
 export const LAYOUT_VERSION = 1;
@@ -57,6 +57,40 @@ export function layoutFor(home: string): Layout {
     locksDir: path.join(root, 'locks'),
     versionFile: path.join(root, 'VERSION'),
   };
+}
+
+/**
+ * Whether `wrapper` (Claude Code's process wrapper setting) is Many Hats' own setting gone stale,
+ * safe to point at this launcher:
+ * - a Many Hats launcher that's gone, under a home folder that was renamed or moved (a renamed
+ *   macOS account, a move to another Mac) or a test sandbox since removed;
+ * - this launcher by another path (a link left from a rename, a rename that changed only case).
+ * Another Many Hats launcher that still exists (a test sandbox's) is left alone like any program.
+ */
+export function isStaleLauncher(wrapper: string, layout: Layout): boolean {
+  if (wrapper === layout.launcher || !path.isAbsolute(wrapper)) return false;
+  const st = statOrUndefined(wrapper);
+  if (st) {
+    const own = statOrUndefined(layout.launcher);
+    return own !== undefined && st.dev === own.dev && st.ino === own.ino;
+  }
+  const tail = path.join(DATA_DIR_NAME, path.relative(layout.root, layout.launcher));
+  return path.normalize(wrapper).endsWith(path.sep + tail);
+}
+
+/**
+ * What Many Hats does with Claude Code's process wrapper setting at start-up: nothing when it's
+ * this launcher, point it here when it's unset or stale (isStaleLauncher), and leave any other
+ * program's alone.
+ */
+export function wrapperPlan(current: string | undefined, layout: Layout): 'ours' | 'set' | 'foreign' {
+  if (current === layout.launcher) return 'ours';
+  return current === undefined || isStaleLauncher(current, layout) ? 'set' : 'foreign';
+}
+
+/** Whether `wrapper` is Many Hats' own: this launcher, or one that's gone (isStaleLauncher). */
+export function isOwnWrapper(wrapper: string, layout: Layout): boolean {
+  return wrapper === layout.launcher || isStaleLauncher(wrapper, layout);
 }
 
 export function readLayoutVersion(layout: Layout): number | undefined {

@@ -9,7 +9,7 @@ import { installLauncher } from '../../src/services/launcher';
 import { housekeeping } from '../../src/services/maintenance';
 import { Archive } from '../../src/state/archive';
 import { Assignments } from '../../src/state/assignments';
-import { ensureLayout, layoutFor } from '../../src/state/layout';
+import { ensureLayout, isOwnWrapper, isStaleLauncher, layoutFor, wrapperPlan } from '../../src/state/layout';
 import { NextTab } from '../../src/state/nextTab';
 import { Picks } from '../../src/state/picks';
 import { A, B, DAY, age, memoryLogger, tempDir } from '../helpers/home';
@@ -94,6 +94,79 @@ test('health: someone else’s wrapper, a workspace override, a missing Claude C
   );
 });
 
+test('health: a Many Hats launcher that’s gone is Many Hats’ own to repair; one still there isn’t', async () => {
+  const { d, layout, wrapper } = deps();
+  // The home folder was renamed (a new macOS account name) or the data moved to another Mac.
+  const gone = path.join(tempDir(), 'old-name', '.many-hats', 'bin', 'launcher');
+  wrapper.global = gone;
+  const checks = checkHealth(d);
+  assert.deepEqual(
+    checks.map((c) => [c.id, c.level]),
+    [['wrapper-stale', 'error']],
+  );
+  assert.ok(
+    !checks[0]?.detail?.includes('old-name'),
+    'the old home folder (an account name) stays out of reports',
+  );
+  assert.deepEqual(await repairAll(checks), [checks[0]?.title]);
+  assert.equal(wrapper.global, layout.launcher);
+  assert.deepEqual(checkHealth(d), []);
+
+  // Another Many Hats launcher that's still there (a test sandbox's) is left alone like any other.
+  const other = layoutFor(tempDir());
+  ensureLayout(other);
+  installLauncher(other, SCRIPT);
+  wrapper.global = other.launcher;
+  const foreign = checkHealth(d);
+  assert.deepEqual(
+    foreign.map((c) => c.id),
+    ['wrapper-foreign'],
+  );
+  assert.equal(foreign[0]?.repair, undefined);
+});
+
+test('isStaleLauncher and wrapperPlan: an old path to this launcher, never another program', () => {
+  const layout = layoutFor(tempDir());
+  ensureLayout(layout);
+  installLauncher(layout, SCRIPT);
+  const gone = path.join(tempDir(), 'gone');
+  assert.equal(isStaleLauncher(`${gone}/.many-hats/bin/launcher`, layout), true);
+  assert.equal(isStaleLauncher(`${gone}//.many-hats/./bin/launcher`, layout), true, 'normalized');
+  assert.equal(isStaleLauncher(layout.launcher, layout), false, 'this one');
+  for (const notOurs of [
+    '.many-hats/bin/launcher',
+    `${gone}/many-hats/bin/launcher`,
+    `${gone}/.many-hats/bin/launcher.sh`,
+    `${gone}/.many-hats/launcher`,
+    `${gone}/.many-hats/bin/launcher/`,
+    '/usr/local/bin/their-wrapper',
+  ])
+    assert.equal(isStaleLauncher(notOurs, layout), false, notOurs);
+  // This launcher by another path: a link left from a renamed home folder, or any link to the file.
+  const oldHome = path.join(tempDir(), 'old-home');
+  fs.symlinkSync(layout.home, oldHome);
+  assert.equal(isStaleLauncher(`${oldHome}/.many-hats/bin/launcher`, layout), true, 'linked home');
+  const linked = path.join(tempDir(), 'launcher-link');
+  fs.symlinkSync(layout.launcher, linked);
+  assert.equal(isStaleLauncher(linked, layout), true, 'linked file');
+  // Another Many Hats launcher that's still there (a test sandbox's) isn't this one's.
+  const other = layoutFor(tempDir());
+  ensureLayout(other);
+  installLauncher(other, SCRIPT);
+  assert.equal(isStaleLauncher(other.launcher, layout), false, 'another, still there');
+  assert.equal(isOwnWrapper(layout.launcher, layout), true);
+  assert.equal(isOwnWrapper(`${gone}/.many-hats/bin/launcher`, layout), true);
+  assert.equal(isOwnWrapper('/usr/local/bin/their-wrapper', layout), false);
+
+  // At start-up: set it when unset or stale, never touch another program's.
+  assert.equal(wrapperPlan(layout.launcher, layout), 'ours');
+  assert.equal(wrapperPlan(undefined, layout), 'set');
+  assert.equal(wrapperPlan(`${gone}/.many-hats/bin/launcher`, layout), 'set');
+  assert.equal(wrapperPlan(linked, layout), 'set');
+  assert.equal(wrapperPlan('/usr/local/bin/their-wrapper', layout), 'foreign');
+  assert.equal(wrapperPlan(other.launcher, layout), 'foreign');
+});
+
 test('diagnostics: versions, checks and launcher decisions, with no emails, tokens, home or account names', () => {
   const home = '/Users/someone';
   const report = diagnosticsReport(
@@ -142,6 +215,28 @@ test('diagnostics: versions, checks and launcher decisions, with no emails, toke
     launcherLog: [],
   });
   assert.match(empty, /all checks pass[\s\S]*no issues[\s\S]*\(none\)/);
+  const stale = diagnosticsReport({
+    extensionVersion: '1',
+    editor: { name: 'Code', version: '1' },
+    os: { platform: 'darwin', release: '1', arch: 'x64' },
+    claudeExtensionVersion: undefined,
+    cliVersion: undefined,
+    layoutVersion: undefined,
+    wrapper: {
+      global: '/Users/old/.many-hats/bin/launcher',
+      workspace: undefined,
+      workspaceFolder: undefined,
+    },
+    launcherPath: '/l',
+    accounts: { names: [], signedIn: 0 },
+    assignments: 0,
+    runningTabs: 0,
+    health: [{ id: 'wrapper-stale', level: 'error', title: 'gone' }],
+    compat: [],
+    launcherLog: [],
+  });
+  assert.match(stale, /global an old Many Hats launcher path, workspace unset/);
+  assert.doesNotMatch(stale, /\/Users\/old/);
 });
 
 test('tailLines: the last lines of a big log, without a cut first line', () => {

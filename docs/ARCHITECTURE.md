@@ -70,6 +70,8 @@ Claude Code runs `launcher <claude binary> [args…]`. The launcher:
 
 Every failure path falls through to step 4: an unreadable record, a missing folder, an unwritable log. `test/launcher/faults.test.ts` holds it to that.
 
+**The setting.** Many Hats points `claudeCode.claudeProcessWrapper` at the launcher when it's unset, and leaves any other program's wrapper alone. An old path to its launcher counts as its own (`isStaleLauncher` in `state/layout.ts`): a Many Hats launcher path that no longer exists, or another path to this launcher's file. A renamed macOS account or a move to another Mac leaves one behind. Activation and "Check and Repair Setup" point it at this launcher; "Remove All Accounts and Data" and uninstalling remove it. A Many Hats launcher that still exists elsewhere (a test sandbox's) stays another program's.
+
 ## What Many Hats relies on in Claude Code
 
 | Contract                                                  | Used for                                    | Checked by                              |

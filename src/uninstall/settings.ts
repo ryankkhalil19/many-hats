@@ -19,15 +19,15 @@ export function settingsFiles(userDir: string): string[] {
 }
 
 /**
- * Text without the wrapper setting, if it's set to one of `ours`; undefined if there's nothing to
+ * Text without the wrapper setting, if `ours` says it's Many Hats'; undefined if there's nothing to
  * change (or the file isn't valid JSONC, which is then left exactly as it is).
  */
-export function withoutWrapper(text: string, ours: readonly string[]): string | undefined {
+export function withoutWrapper(text: string, ours: (wrapper: string) => boolean): string | undefined {
   const errors: ParseError[] = [];
   const root = parse(text, errors, { allowTrailingComma: true, disallowComments: false }) as unknown;
   if (errors.length || typeof root !== 'object' || root === null) return undefined;
   const value = (root as Record<string, unknown>)[WRAPPER_KEY];
-  if (typeof value !== 'string' || !ours.includes(value)) return undefined;
+  if (typeof value !== 'string' || !ours(value)) return undefined;
   const indent = /\n(\t| +)"/.exec(text)?.[1];
   const edits = modify(text, [WRAPPER_KEY], undefined, {
     formattingOptions: {
@@ -40,7 +40,7 @@ export function withoutWrapper(text: string, ours: readonly string[]): string | 
 }
 
 /** Remove the setting from one file if it points at Many Hats. @returns whether the file changed */
-export function removeWrapperFrom(file: string, ours: readonly string[]): boolean {
+export function removeWrapperFrom(file: string, ours: (wrapper: string) => boolean): boolean {
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');

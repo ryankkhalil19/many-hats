@@ -4,6 +4,12 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-12
+
+### Fixed
+
+- **After a renamed Mac account or a move to another Mac, Claude Code tabs didn't start.** Claude Code's process-wrapper setting still named the launcher under the old home folder, so Claude Code couldn't find it, and Many Hats treated it as another program and left it alone. Many Hats now recognizes an old path to its launcher (one whose file is gone, or another path to the same file) and points the setting at the current launcher on start-up or from "Check and Repair Setup". "Remove All Accounts and Data" and uninstalling remove it too.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added
@@ -92,7 +98,8 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.3...v1.2.0
 [1.0.3]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.1...v1.0.2

@@ -34,7 +34,7 @@ import { UsageRefresher } from './services/usageRefresh';
 import { AccountStore } from './state/accounts';
 import { Archive } from './state/archive';
 import { Assignments } from './state/assignments';
-import { ensureLayout, layoutFor } from './state/layout';
+import { ensureLayout, layoutFor, wrapperPlan, type Layout } from './state/layout';
 import { NextTab } from './state/nextTab';
 import { Picks } from './state/picks';
 import type { App } from './ui/app';
@@ -103,7 +103,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     log.error(`couldn't install the launcher: ${errorText(e)}`);
   }
   const wrapperIsOurs = (): boolean => wrapperSetting().global === layout.launcher;
-  void ensureWrapper(layout.launcher, log);
+  void ensureWrapper(layout, log);
 
   const platform = platformFor(process.platform, run);
   const claudeBinary = (): string | undefined => findClaudeBinary(home, claudeExtension()?.extensionPath);
@@ -259,18 +259,19 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   // Claude Code installed (or updated) after Many Hats: its setting exists now, so point it at the launcher.
   context.subscriptions.push(
     vscode.extensions.onDidChange(() => {
-      if (claudeExtension() && !wrapperIsOurs())
-        void ensureWrapper(layout.launcher, log).then(() => app.refresh());
+      if (claudeExtension() && !wrapperIsOurs()) void ensureWrapper(layout, log).then(() => app.refresh());
     }),
   );
   return app;
 }
 
-/** Point Claude Code's process wrapper at the launcher, unless someone else's is set. */
-async function ensureWrapper(launcher: string, log: Logger): Promise<void> {
+/** Point Claude Code's process wrapper at the launcher, unless someone else's is set (wrapperPlan). */
+async function ensureWrapper(layout: Layout, log: Logger): Promise<void> {
+  const { launcher } = layout;
   const current = wrapperSetting().global;
-  if (current === launcher) return;
-  if (current) {
+  const plan = wrapperPlan(current, layout);
+  if (plan === 'ours') return;
+  if (plan === 'foreign') {
     log.warn(
       `claudeCode.claudeProcessWrapper is set to ${current}; leaving it. Resumed tabs start on the account for new tabs.`,
     );
@@ -283,7 +284,11 @@ async function ensureWrapper(launcher: string, log: Logger): Promise<void> {
   }
   try {
     await setWrapper(launcher);
-    log.info(`set claudeCode.claudeProcessWrapper to ${launcher}`);
+    log.info(
+      current
+        ? `set claudeCode.claudeProcessWrapper to ${launcher}, from an old path to a Many Hats launcher`
+        : `set claudeCode.claudeProcessWrapper to ${launcher}`,
+    );
   } catch (e) {
     log.error(`couldn't set claudeCode.claudeProcessWrapper: ${errorText(e)}`);
   }

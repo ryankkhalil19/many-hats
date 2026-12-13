@@ -6,6 +6,7 @@ import { tildify } from '../text';
 import { UserError } from '../../core/errors';
 import { accountNameProblem, DEFAULT_ACCOUNT } from '../../core/ids';
 import { setWrapper, wrapperSetting } from '../host';
+import { isOwnWrapper } from '../../state/layout';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 
@@ -128,7 +129,8 @@ export async function removeEverything(app: App): Promise<void> {
   if (go !== 'Remove Everything') return;
   for (const name of names) await app.accounts.remove(name);
   await app.pick.set(undefined);
-  if (wrapperSetting().global === app.layout.launcher) await setWrapper(undefined);
+  const wrapper = wrapperSetting().global;
+  if (wrapper && isOwnWrapper(wrapper, app.layout)) await setWrapper(undefined);
   await vscode.workspace.fs.delete(vscode.Uri.file(app.layout.root), { recursive: true, useTrash: true });
   app.log.info('removed all accounts and data');
   app.refresh();

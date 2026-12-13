@@ -160,6 +160,36 @@ suite('Many Hats in a real editor', () => {
     );
   });
 
+  test('a launcher left from a renamed home folder is pointed back at this one', async function () {
+    if (!claudeCode()) return this.skip();
+    const config = () => vscode.workspace.getConfiguration('claudeCode');
+    const { launcher } = api.app.layout;
+    const gone = path.join(
+      path.dirname(api.app.layout.home),
+      'renamed-home',
+      '.many-hats',
+      'bin',
+      'launcher',
+    );
+    try {
+      await config().update('claudeProcessWrapper', gone, vscode.ConfigurationTarget.Global);
+      assert.ok(
+        api.app.health().some((c) => c.id === 'wrapper-stale'),
+        JSON.stringify(api.app.health().map((c) => c.id)),
+      );
+      // Not awaited: with any check left over, the command waits on its notification's buttons.
+      void vscode.commands.executeCommand('manyHats.repair');
+      await waitFor(
+        () => config().inspect<string>('claudeProcessWrapper')?.globalValue === launcher,
+        10_000,
+        'the repaired wrapper',
+      );
+    } finally {
+      if (config().inspect<string>('claudeProcessWrapper')?.globalValue !== launcher)
+        await config().update('claudeProcessWrapper', launcher, vscode.ConfigurationTarget.Global);
+    }
+  });
+
   test('a new tab on another account starts there; a plain new tab starts on the window’s account', async function () {
     if (!claudeCode()) return this.skip();
     api.app.accounts.create('work');

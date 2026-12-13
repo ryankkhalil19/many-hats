@@ -5,7 +5,7 @@
  */
 import * as fs from 'node:fs';
 import { installLauncher, launcherStatus } from './launcher';
-import type { Layout } from '../state/layout';
+import { isStaleLauncher, type Layout } from '../state/layout';
 import { FEATURE_LABELS, type Compat } from '../claude/compat';
 import { statOrUndefined } from '../infra/fsx';
 import type { Platform } from '../platform/types';
@@ -82,7 +82,16 @@ export function checkHealth(deps: HealthDeps): HealthCheck[] {
 
   const w = deps.wrapper();
   if (w.global !== layout.launcher) {
-    if (w.global) {
+    if (w.global && isStaleLauncher(w.global, layout)) {
+      checks.push({
+        id: 'wrapper-stale',
+        level: 'error',
+        title: 'Claude Code’s process wrapper points at an old path to the Many Hats launcher.',
+        // Not the old path itself: its home folder names the old account, which redaction can't know.
+        detail: `claudeCode.claudeProcessWrapper is a path from before the home folder was renamed or moved. Repairing points it at ${layout.launcher}.`,
+        repair: () => deps.setWrapper(layout.launcher),
+      });
+    } else if (w.global) {
       checks.push({
         id: 'wrapper-foreign',
         level: 'warning',

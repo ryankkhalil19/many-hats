@@ -33,8 +33,15 @@ export function diagnosticsReport(input: DiagnosticsInput, home?: string): strin
       out = out.replace(new RegExp(`(^|[\\s=/"'])${escape(name)}(?=$|[\\s,"'/)])`, 'g'), `$1${a}`);
     return out;
   };
+  const stale = input.health.some((c) => c.id === 'wrapper-stale');
   const wrapper = (v: string | undefined): string =>
-    v === undefined ? 'unset' : v === input.launcherPath ? 'Many Hats launcher' : 'another program';
+    v === undefined
+      ? 'unset'
+      : v === input.launcherPath
+        ? 'Many Hats launcher'
+        : stale && v === input.wrapper.global
+          ? 'an old Many Hats launcher path'
+          : 'another program';
   const lines = [
     '## Many Hats diagnostics',
     '',
