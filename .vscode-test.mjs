@@ -41,10 +41,27 @@ function sandbox() {
     claude: path.join(base, 'claude-default'),
     // A fresh editor profile for every run. The shared default (.vscode-test/user-data) keeps an
     // earlier run's settings, such as Claude Code's process wrapper pointing at that run's
-    // launcher, which Many Hats rightly leaves alone as another program's.
+    // launcher: another program's while that run's sandbox exists.
     userData: path.join(base, 'user-data'),
   };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
+  // The workspace is trusted, as a folder someone works in is. Claude Code asks first otherwise
+  // (2.1.346 does it in a dialog, which a test editor refuses to show), and starts no session.
+  // The record is the one Many Hats writes when it shares trust (src/claude/trust.ts).
+  const trusted = {
+    allowedTools: [],
+    mcpContextUris: [],
+    mcpServers: {},
+    enabledMcpjsonServers: [],
+    disabledMcpjsonServers: [],
+    hasTrustDialogAccepted: true,
+    hasClaudeMdExternalIncludesApproved: false,
+    hasClaudeMdExternalIncludesWarningShown: false,
+  };
+  fs.writeFileSync(
+    path.join(dirs.claude, '.claude.json'),
+    JSON.stringify({ projects: { [dirs.workspace]: trusted } }, null, 2) + '\n',
+  );
   return dirs;
 }
 

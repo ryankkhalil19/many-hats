@@ -7,10 +7,13 @@ import test from 'node:test';
 import {
   check,
   checkCli,
+  checkCode,
+  codeEntries,
   checkCopy,
   checkTrust,
   checkUsage,
   copyArgs,
+  MIN_CODE_BYTES,
   PROJECT_DEFAULTS,
   USAGE_ARGS,
 } from '../../scripts/canary.mjs';
@@ -52,6 +55,37 @@ test('canary: the extension checks pass on a manifest like 2.1’s and catch eac
     views.filter((r) => !r.ok).every((r) => !r.hard),
     'a missing view only warns: Many Hats still activates at startup',
   );
+});
+
+test('canary: the code is read past a loader in main (2.1.339 on), and a loader alone fails loudly', () => {
+  // 2.1.346's package: main is start.js, a 3 KB loader that runs extension.js beside it.
+  const entries = [
+    'extension/package.json',
+    'extension/start.js',
+    'extension/extension.js',
+    'extension/extension.43.8.13-24.22.3-arm64.compiled',
+    'extension/webview/index.js',
+    'extension/resources/native-binary/claude',
+  ];
+  assert.deepEqual(codeEntries({ main: './start.js' }, entries), [
+    'extension/start.js',
+    'extension/extension.js',
+  ]);
+  assert.deepEqual(codeEntries({}, ['extension/package.json', 'extension/extension.js']), [
+    'extension/extension.js',
+  ]);
+  assert.deepEqual(
+    codeEntries({ main: './gone.js' }, ['extension/extension.js']),
+    ['extension/extension.js'],
+    'a main that isn’t packaged is skipped',
+  );
+
+  const loader = checkCode(['extension/start.js'], 'x'.repeat(3000));
+  assert.equal(loader.ok, false);
+  assert.equal(loader.hard, true);
+  assert.match(loader.why, /Only 3 KB of script \(extension\/start\.js\)/);
+  assert.equal(checkCode([], '').ok, false);
+  assert.equal(checkCode(['extension/extension.js'], 'x'.repeat(MIN_CODE_BYTES)).ok, true);
 });
 
 test('canary: the CLI checks pass on 2.1’s help and catch a missing command or --email', () => {

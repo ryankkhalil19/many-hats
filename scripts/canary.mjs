@@ -278,6 +278,34 @@ async function trustRunOf(cli) {
 
 const unzipText = (file, entry) =>
   execFileSync('unzip', ['-p', file, entry], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+const unzipList = (file) =>
+  execFileSync('unzip', ['-Z1', file], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\n')
+    .filter(Boolean);
+
+/**
+ * The scripts that hold the extension's code: its manifest's `main` first, then every other script
+ * beside it. Since 2.1.339 `main` is a small loader (start.js) that runs extension.js, so `main`
+ * alone holds none of what the checks look for.
+ */
+export function codeEntries(manifest, entries) {
+  const main = `extension/${String(manifest.main ?? 'extension.js').replace(/^\.\//, '')}`;
+  const beside = entries.filter((e) => /^extension\/[^/]+\.[cm]?js$/.test(e) && e !== main).sort();
+  return [main, ...beside].filter((e) => entries.includes(e));
+}
+
+/** Enough code that a search finding nothing means something; a loader alone is a few KB. */
+export const MIN_CODE_BYTES = 100_000;
+
+/** Whether the checks below can see the extension's code at all. */
+export function checkCode(names, source) {
+  return {
+    name: 'the extension’s code can be read',
+    hard: true,
+    ok: Buffer.byteLength(source) >= MIN_CODE_BYTES,
+    why: `Only ${Math.round(Buffer.byteLength(source) / 1024)} KB of script (${names.join(', ') || 'none'}): the checks that search the code can’t tell a change from code they can’t see. Read what the loader runs.`,
+  };
+}
 
 function configurationKeys(contributes) {
   const blocks = Array.isArray(contributes?.configuration)
@@ -475,11 +503,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const ext = await download();
   try {
     const manifest = JSON.parse(unzipText(ext.file, 'extension/package.json'));
-    const main = unzipText(
-      ext.file,
-      `extension/${String(manifest.main ?? 'extension.js').replace(/^\.\//, '')}`,
-    );
-    results.push(...check(manifest, main));
+    const entries = codeEntries(manifest, unzipList(ext.file));
+    const source = entries.map((e) => unzipText(ext.file, e)).join('\n');
+    results.push(checkCode(entries, source), ...check(manifest, source));
     tested.push(`Claude Code ${ext.version} (${TARGET}, Open VSX)`);
   } finally {
     fs.rmSync(ext.dir, { recursive: true, force: true });
