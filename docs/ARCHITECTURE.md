@@ -49,7 +49,7 @@ uninstall/        the uninstall hook (plain Node)
 ### Invariants
 
 1. **One record per key, replaced atomically.** Every write goes temp file → `fsync` → `rename`. Readers see the old or the new record, never half of one. Several windows and every Claude start read these at once, and there's nothing to lock.
-2. **A session's account is sticky.** It's set the first time the session is seen running on one of the accounts once it has been saved (Claude Code saves a session with its first message, so a tab that's never used is never recorded). Afterwards only Move changes it. A copy gets its account when it's made. Seeing a session run elsewhere never flips it.
+2. **A session's account is sticky.** It's set the first time the session is seen running on one of the accounts once it has been saved (Claude Code saves a session with its first message, so a tab that's never used is never recorded). Afterwards only a move changes it. A move to another login replaces the session with a copy ([Moving a session](#moving-a-session)), and a copy gets its account when it's made. Seeing a session run elsewhere never flips it.
 3. **Nothing reads a token.** Logins stay in each config folder's Keychain entry, owned by Claude Code. Sign-in and sign-out run `claude auth login`/`logout`.
 4. **Untrusted input is checked at the edge.** Session ids must be UUIDs and account names match `^[a-z0-9][a-z0-9_-]{0,31}$` before they're used in a path. This applies to:
    - webview messages (`shared/protocol.ts`);
@@ -91,6 +91,7 @@ Every failure path falls through to step 4: an unreadable record, a missing fold
 | `.claude.json` `projects[folder].hasTrustDialogAccepted`  | Sharing folder trust between accounts       | nightly canary                          |
 | Claude Code saves `.claude.json` under `<file>.lock`      | Writing trust records safely                | nightly canary (warns only)             |
 | Transcript lines `{"type": …}`                            | Session titles                              | `Compat('transcripts')`                 |
+| Replies with `"apiError":"stored_login_refused"`          | Spotting a session Claude Code refused      | contract test (fixture of 2.1.350)      |
 | Tabs carry `MANY_HATS_LAUNCHER=1` once the wrapper is set | The wrapper is still honoured               | `Compat('processWrapper')`              |
 | One Keychain entry per config folder                      | Separate logins                             | design; unchanged since Claude Code 1.x |
 
@@ -181,6 +182,38 @@ claude -p "/rename <name>" --resume <transcript file> --fork-session --session-i
   The owner stamp needs a signed-in account, so it's checked by hand.
 
 - **What the copy shares:** files the original saved (long tool outputs) stay in the original's folders, and the copy's history points there, as with a branch made in Claude Code. It starts with its own scratchpad, and without the original's background tasks, scheduled jobs or file checkpoints.
+
+## Moving a session
+
+Claude Code saves the login a session began on in its transcript, as a `session-owner` record, and can refuse to continue the session on any other login ([Refused sessions](#refused-sessions)). The check is switched on and off without a Claude Code update: it was first seen on 2026-12-18 (2.1.350 to 2.1.353) and was off again hours later. Running a session on another login while the check is off doesn't change the record, so a session moved only by its assignment can be refused later, whenever the check comes back. So a move depends on the owner (`moveKind` in `services/refusals.ts`):
+
+- **To the login it belongs to, or with no owner record yet:** the assignment changes (`moved`), and the session starts there from its next start. Move Back is always this kind.
+- **To another login:** Claude Code copies it there, and the copy belongs to that login (`SessionService.replaceSession`, using [Copying a session](#copying-a-session)):
+  1. Refused while the session is open, since its tab would go on writing to the original: in this window, or in any account's records of open sessions (one whose sessions folder isn't linked has its own). Refused too when any running process's record can't be read, or `Compat` has paused `liveSessions`: whether it's open can't be told then.
+  2. Claude Code makes the copy on the account, named as the original is, without "(copy)".
+  3. The copy is thrown away, and nothing changes, unless all of these hold, in this order:
+     - the original is still closed, and its size and modification time are what they were before the copy, so no tab anywhere wrote to it meanwhile;
+     - it has a compaction if the original has one, and at least as many of the model's replies and user lines since the last compaction (`conversationCount`). A copy starts at that compaction and may have more, since a compaction keeps recent messages. Forks of 12 real transcripts (branched, compacted and plain) all held this;
+     - its latest owner record is the account's login, so it can't be refused there in turn.
+  4. The original's transcript goes to the Trash, so the session isn't listed twice. Its folder (long tool outputs the copy reads, subagent transcripts), file history and other session data stay where they are: the copy points into that folder, and an original put back from the Trash is whole again.
+  5. An archived original's copy is archived too, and the original's assignment goes. When the original was compacted, the move says its earlier messages are only in the Trash now.
+
+  If the Trash refuses the original, the copy is kept and the move says the original is still there.
+
+- **To another login that isn't signed in:** nothing moves. The copy needs that account's login to own it, so Many Hats asks to sign in first.
+
+What a copy can't keep: its session ID (a Remote Control link, or anything else naming the old ID, needs the new one), and messages before the last compaction, which stay in the original, in the Trash. The bulk move does the same per session: open ones that need a copy are left and named, copies run one at a time with a progress bar that can stop between sessions, and the rest are assigned. "Move Claude Code Tab to Account…" lists open tabs, so for one that needs a copy it says to close it and move it from the sidebar, or offers Copy instead. A session outside this window's folders that needs a copy isn't moved: the copy runs in the session's folder.
+
+## Refused sessions
+
+Claude Code saves the login a session began on in its transcript, as a `session-owner` record, and can refuse to continue the session on another one. The refusal reads "Nothing was sent: this session can't continue on your current sign-in". Moves made now avoid it ([Moving a session](#moving-a-session)). Sessions moved before, or whose assignment something else changed, can still be refused when the check is on, so Many Hats reacts to the refusal too:
+
+- **What it reads** (`claude/transcripts.ts`): the account and organization IDs in the latest `session-owner` record, and whether the latest top-level reply is Claude Code's own refusal. That is a synthetic reply (`"model":"<synthetic>"`) with `"apiError":"stored_login_refused"`; its `apiErrorParams.refusal` gives the reason, such as `session_owner_profile`. Any later reply clears it, and a subagent's lines don't count. The owner never decides where a session runs, only how a move is made.
+- **Which account it began on** (`ownerAccount`): the account signed in to that login in that organization. One login can be several accounts here, one per organization. When either side doesn't name the organization, the login alone decides, if only one account holds it.
+- **When it speaks up** (`services/refusals.ts`): the session's latest reply is the refusal, and it's on an account other than the one it began on. Not when it's already set to go back there, not when it was refused on that account itself, where a move can't help, and not when it's archived. Archiving is also how a notice is cleared after continuing in a copy.
+- **When it looks:** the sidebar looks each time it builds. While the sidebar is hidden or was never opened, `ui/refusals.ts` looks every 30 seconds so the status bar can warn, and "Check and Repair Setup", diagnostics and every move look again first.
+- **What it offers:** a notice in the sidebar and in "Check and Repair Setup" naming the session and the account it began on, with **Move Back** (`manyHats.moveBack`). Moving changes which account's usage the session spends, so it's never a repair made without asking. When it began on a sign-in that isn't one of the accounts here, the notice points to "Continue in a copy" instead.
+- **Diagnostics** name the session by ID and the accounts by alias, not by title.
 
 ## The sidebar
 

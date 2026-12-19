@@ -4,11 +4,13 @@ import * as path from 'node:path';
 import test from 'node:test';
 import { Compat } from '../../src/claude/compat';
 import { cliEnv, cliEnvArgs, findClaudeBinary, LOGIN_OVERRIDE_VARS } from '../../src/claude/cli';
+import { copyName } from '../../src/claude/fork';
 import { folderOfSession, projectDir } from '../../src/claude/paths';
 import { TranscriptReader } from '../../src/claude/transcripts';
 import { AccountsService } from '../../src/services/accounts';
 import {
   archiveMany,
+  copiesToMove,
   copyMany,
   deleteMany,
   moveMany,
@@ -24,8 +26,9 @@ import { Assignments } from '../../src/state/assignments';
 import { NextTab } from '../../src/state/nextTab';
 import { Picks } from '../../src/state/picks';
 import { buildSidebarState } from '../../src/ui/sidebar/state';
+import { Refusals, type Login } from '../../src/services/refusals';
 import type { App } from '../../src/ui/app';
-import { A, B, C, fakeHome, line, memoryLogger, tempDir } from '../helpers/home';
+import { A, B, C, D, fakeHome, line, memoryLogger, tempDir } from '../helpers/home';
 import { FakePlatform, FakeTabs, FakeTrash, noSleep } from '../helpers/fakes';
 
 function memento() {
@@ -156,6 +159,7 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
     copies,
     live,
     talk,
+    alive,
     hostPid,
   };
 }
@@ -169,7 +173,8 @@ const COPY3 = '66666666-6666-4666-8666-666666666666';
  * canary): the conversation under the new session ID, the original's Remote Control link left
  * behind, and /rename's title at the end.
  */
-function fakeFork(claudeDir: string) {
+/** @param owner the login running it, which Claude Code records as the copy's owner */
+function fakeFork(claudeDir: string, owner?: string) {
   return (args: readonly string[], cwd: string): Promise<string> => {
     const arg = (flag: string): string => args[args.indexOf(flag) + 1] ?? '';
     const source = fs.readFileSync(arg('--resume'), 'utf8'); // the original's transcript file
@@ -181,6 +186,16 @@ function fakeFork(claudeDir: string) {
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .filter((r) => r.type !== 'bridge-session' && r.type !== 'relocated')
       .map((r) => JSON.stringify({ ...r, sessionId: copy }));
+    if (owner)
+      lines.push(
+        JSON.stringify({
+          type: 'session-owner',
+          accountUuid: owner,
+          organizationUuid: ORG,
+          via: 'login',
+          sessionId: copy,
+        }),
+      );
     lines.push(JSON.stringify({ type: 'custom-title', customTitle: name, sessionId: copy }));
     // Claude Code writes into the project folder of the folder it runs in, by its real path.
     let real = cwd;
@@ -624,6 +639,297 @@ test('copy: if /rename didn’t name it, Many Hats does; copies run one at a tim
   assert.deepEqual(order, [`start ${COPY2}`, `end ${COPY2}`, `start ${COPY3}`, `end ${COPY3}`]);
 });
 
+const OTHER_LOGIN = 'bbbbbbbb-0000-4000-8000-000000000001';
+const WORK_LOGIN = 'cccccccc-0000-4000-8000-000000000002';
+const ORG = 'dddddddd-0000-4000-8000-000000000003';
+const WORK: Login = { account: 'work', accountUuid: WORK_LOGIN, orgUuid: ORG };
+const E = '77777777-7777-4777-8777-777777777777';
+const F = '88888888-8888-4888-8888-888888888888';
+
+/** A saved conversation that belongs to a login: its owner record, a prompt and the model's replies. */
+function owned(w: ReturnType<typeof world>, id: string, title: string, owner = OTHER_LOGIN): string {
+  const dir = projectDir(w.claude, '/code/app');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${id}.jsonl`);
+  const said = { type: 'assistant', message: { model: 'claude-x', role: 'assistant', content: 'ok' } };
+  fs.writeFileSync(
+    file,
+    [
+      { type: 'session-owner', accountUuid: owner, organizationUuid: ORG, via: 'login' },
+      { type: 'user', message: { role: 'user', content: 'hi' } },
+      said,
+      said,
+      { type: 'assistant', message: { model: '<synthetic>', content: [] }, apiError: 'stored_login_refused' },
+      { type: 'ai-title', aiTitle: title },
+    ]
+      .map((r) => line({ ...r, sessionId: id }))
+      .join(''),
+  );
+  return file;
+}
+
+test('move as a copy: copied to the account under its own name, then the original’s conversation goes to the Trash and its other files stay', async () => {
+  const w = world();
+  const long = `${'Plan the launch '.repeat(8)}and the rest`;
+  const original = owned(w, A, long);
+  const dir = path.dirname(original);
+  fs.mkdirSync(path.join(dir, A, 'tool-results'), { recursive: true });
+  fs.writeFileSync(path.join(dir, A, 'tool-results', 'big.txt'), 'output');
+  fs.mkdirSync(path.join(w.claude, 'file-history', A), { recursive: true });
+  w.sessions.setArchived(A, true);
+  w.assignments.set(A, 'default', 'observed');
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+
+  const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.deepEqual(out, { id: COPY, name: copyName(long), signedIn: true, compacted: false });
+  assert.equal(w.copyRuns[0]?.args[1], `/rename ${copyName(long)}`, 'its own name, without "(copy)"');
+  assert.equal(w.copyRuns[0]?.env?.CLAUDE_CONFIG_DIR, w.store.dir('work'), 'made on the account');
+  assert.deepEqual(w.trash.trashed, [original], 'only its conversation');
+  assert.ok(fs.existsSync(path.join(dir, A, 'tool-results', 'big.txt')), 'the copy still points at it');
+  assert.ok(fs.existsSync(path.join(w.claude, 'file-history', A)), 'the copy may rewind with it');
+  assert.ok(fs.existsSync(path.join(dir, `${COPY}.jsonl`)));
+  assert.equal(w.assignments.get(A), undefined);
+  assert.equal(w.assignments.accountOf(COPY), 'work');
+  assert.equal(w.archive.has(COPY), true, 'archived, as the original was');
+  assert.equal(w.archive.has(A), false);
+  assert.match(w.log.lines.join('\n'), new RegExp(`session ${A} moved to work as the copy ${COPY}`));
+});
+
+test('move as a copy: never while open; the copy is thrown away if the original is opened meanwhile or the copy lacks replies; a Trash that fails keeps both', async () => {
+  const w = world();
+  const original = owned(w, A, 'Work');
+  const copyOf = (id: string): string => path.join(path.dirname(original), `${id}.jsonl`);
+  w.live(401, A, undefined);
+  await assert.rejects(w.sessions.replaceSession(A, 'work', '/code/app', WORK), /open/);
+  assert.equal(w.copyRuns.length, 0, 'nothing was copied');
+  fs.rmSync(path.join(w.claude, 'sessions', '401.json'));
+
+  const real = fakeFork(w.claude, WORK_LOGIN);
+  w.copies.fork = (args, cwd) => {
+    w.live(402, A, undefined); // opened while Claude Code copies it
+    return real(args, cwd);
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /That session is open.*Nothing changed/,
+  );
+  assert.ok(fs.existsSync(original));
+  assert.equal(fs.existsSync(copyOf(COPY)), false, 'the copy went to the Trash');
+  assert.equal(w.assignments.get(COPY), undefined);
+  fs.rmSync(path.join(w.claude, 'sessions', '402.json'));
+
+  w.copies.fork = async (args, cwd) => {
+    const said = await real(args, cwd);
+    const file = copyOf(args[args.indexOf('--session-id') + 1] ?? '');
+    const kept = fs.readFileSync(file, 'utf8').split('\n');
+    fs.writeFileSync(file, kept.filter((l) => !l.includes('claude-x')).join('\n'));
+    return said;
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /copy is missing messages.*\(0 of 2 replies, 1 of 1 user lines\).*Nothing changed/,
+  );
+  assert.ok(fs.existsSync(original));
+  assert.equal(fs.existsSync(copyOf(COPY2)), false);
+
+  // The copy must belong to the account's login, or it would be refused just the same.
+  w.copies.ids = [COPY3, F];
+  w.copies.fork = fakeFork(w.claude);
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /didn’t make "work" the copy’s owner.*Nothing changed/,
+  );
+  assert.ok(fs.existsSync(original));
+  assert.equal(fs.existsSync(copyOf(COPY3)), false);
+  w.copies.ids = [COPY3, F];
+  w.copies.fork = async (args, cwd) => {
+    const said = await real(args, cwd);
+    const file = copyOf(args[args.indexOf('--session-id') + 1] ?? '');
+    const kept = fs.readFileSync(file, 'utf8').split('\n');
+    fs.writeFileSync(file, kept.filter((l) => !l.includes('session-owner')).join('\n'));
+    return said;
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /didn’t make "work" the copy’s owner/,
+    'no owner at all is no better',
+  );
+
+  // Written to meanwhile, by a tab no registry here shows: a reply the copy doesn't have.
+  w.copies.fork = async (args, cwd) => {
+    const said = await real(args, cwd);
+    fs.appendFileSync(
+      original,
+      line({
+        type: 'assistant',
+        message: { model: 'claude-x', role: 'assistant', content: 'more' },
+        sessionId: A,
+      }),
+    );
+    return said;
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /changed while it was being copied.*Nothing changed/,
+  );
+  assert.ok(fs.existsSync(original));
+
+  w.copies.ids = [E];
+  w.copies.fork = real;
+  w.trash.trash = () => Promise.reject(new Error('the Trash is full'));
+  const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.equal(out.kept, 'the Trash is full');
+  assert.ok(fs.existsSync(original), 'still there, and the outcome says so');
+  assert.equal(w.assignments.accountOf(out.id), 'work');
+  await assert.rejects(w.sessions.replaceSession(B, 'work', '/code/app', WORK), /isn’t saved/);
+});
+
+test('move as a copy: open on another account, or open sessions can’t be read: never; a compacted one needs the compaction in the copy, and says so', async () => {
+  const w = world();
+  const original = owned(w, A, 'Work');
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  // Open on an account whose sessions folder is its own.
+  const theirs = path.join(w.store.dir('work'), 'sessions');
+  if (fs.lstatSync(theirs, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(theirs);
+  fs.mkdirSync(theirs, { recursive: true });
+  assert.notEqual(fs.realpathSync(theirs), fs.realpathSync(path.join(w.claude, 'sessions')));
+  w.alive.add(403);
+  fs.writeFileSync(
+    path.join(theirs, '403.json'),
+    JSON.stringify({ pid: 403, sessionId: A, cwd: '/code/app' }),
+  );
+  await assert.rejects(w.sessions.replaceSession(A, 'work', '/code/app', WORK), /That session is open/);
+  fs.rmSync(path.join(theirs, '403.json'));
+  // A record of an open session that can't be read might be this one.
+  w.alive.add(404);
+  fs.writeFileSync(path.join(theirs, '404.json'), '{"pid":404,"session');
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /can’t tell whether that session is open/,
+  );
+  fs.rmSync(path.join(theirs, '404.json'));
+  for (let i = 0; i < 10; i++) w.compat.observe('liveSessions', 0, 1, 'unreadable');
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /can’t tell whether that session is open/,
+  );
+  assert.equal(w.copyRuns.length, 0);
+  w.compat.observe('liveSessions', 1, 0);
+
+  const boundary = line({ type: 'system', subtype: 'compact_boundary', sessionId: A });
+  const said = line({
+    type: 'assistant',
+    message: { model: 'claude-x', role: 'assistant', content: 'ok' },
+    sessionId: A,
+  });
+  fs.appendFileSync(original, boundary + said);
+  const real = fakeFork(w.claude, WORK_LOGIN);
+  w.copies.fork = async (args, cwd) => {
+    const r = await real(args, cwd);
+    const file = path.join(path.dirname(original), `${args[args.indexOf('--session-id') + 1] ?? ''}.jsonl`);
+    const all = fs.readFileSync(file, 'utf8').split('\n');
+    fs.writeFileSync(file, all.filter((l) => !l.includes('compact_boundary')).join('\n'));
+    return r;
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /copy doesn’t start at the original’s last compaction/,
+  );
+  w.copies.fork = real;
+  const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.equal(out.compacted, true);
+  assert.equal(fs.existsSync(original), false);
+
+  // No reply of the model's yet (only Claude Code's refusal): its prompt has to be in the copy.
+  const dir = path.dirname(original);
+  fs.writeFileSync(
+    path.join(dir, `${B}.jsonl`),
+    [
+      { type: 'session-owner', accountUuid: OTHER_LOGIN, organizationUuid: ORG, via: 'login' },
+      { type: 'user', message: { role: 'user', content: 'hi' } },
+      { type: 'assistant', message: { model: '<synthetic>', content: [] }, apiError: 'stored_login_refused' },
+    ]
+      .map((r) => line({ ...r, sessionId: B }))
+      .join(''),
+  );
+  w.copies.fork = (args) => {
+    const id = args[args.indexOf('--session-id') + 1] ?? '';
+    fs.writeFileSync(
+      path.join(dir, `${id}.jsonl`),
+      [
+        { type: 'session-owner', accountUuid: WORK_LOGIN, organizationUuid: ORG, via: 'login' },
+        { type: 'custom-title', customTitle: 'x' },
+      ]
+        .map((r) => line({ ...r, sessionId: id }))
+        .join(''),
+    );
+    return Promise.resolve('');
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(B, 'work', '/code/app', WORK),
+    /missing messages.*0 of 1 user lines/,
+  );
+  assert.ok(fs.existsSync(path.join(dir, `${B}.jsonl`)));
+});
+
+test('bulk move: assigned when a session belongs to the account’s login or none; otherwise a copy, open ones left as they are, and it can stop between copies', async () => {
+  const w = world();
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  const dir = projectDir(w.claude, '/code/app');
+  w.talk(A); // no owner yet
+  owned(w, B, 'Theirs');
+  owned(w, C, 'Open one');
+  owned(w, E, 'Mine', WORK_LOGIN);
+  const t = (id: string, title: string, running = false): BulkTarget => {
+    const facts = new TranscriptReader().facts(path.join(dir, `${id}.jsonl`));
+    return {
+      id,
+      title,
+      folder: '/code/app',
+      projectFolder: dir,
+      running,
+      owner: facts.owner,
+      ownerOrg: facts.ownerOrg,
+    };
+  };
+  const all = [t(A, 'No owner'), t(B, 'Theirs'), t(C, 'Open one', true), t(E, 'Mine')];
+  assert.equal(copiesToMove(all, WORK), 1);
+  const seen: string[] = [];
+  const out = await moveMany(w.sessions, all, 'work', WORK, {
+    before: (x, i) => seen.push(`${i}:${x.title}`),
+  });
+  assert.deepEqual(out, {
+    moved: 2,
+    here: [],
+    elsewhere: [],
+    copied: ['Theirs'],
+    compacted: [],
+    kept: [],
+    open: ['Open one'],
+    stopped: false,
+    signedIn: true,
+    failed: [],
+  });
+  assert.deepEqual(seen, ['0:Theirs'], 'told before each copy only');
+  assert.equal(w.assignments.accountOf(A), 'work');
+  assert.equal(w.assignments.accountOf(E), 'work');
+  assert.equal(fs.existsSync(path.join(dir, `${B}.jsonl`)), false, 'its original went to the Trash');
+  assert.equal(w.assignments.accountOf(COPY), 'work');
+  assert.equal(w.assignments.get(C), undefined, 'the open one is untouched');
+
+  const unsigned = await moveMany(w.sessions, [t(C, 'Open one')], 'work', undefined);
+  assert.equal(unsigned.signedIn, false);
+  assert.match(unsigned.failed[0]?.why ?? '', /sign in to "work" first/);
+
+  owned(w, B, 'Again');
+  let asked = 0;
+  const stopped = await moveMany(w.sessions, [t(B, 'Again'), t(C, 'Open one')], 'work', WORK, {
+    stop: () => asked++ > 0,
+  });
+  assert.deepEqual([stopped.copied, stopped.stopped], [['Again'], true], 'stopped before the second copy');
+  assert.ok(fs.existsSync(path.join(dir, `${C}.jsonl`)));
+});
+
 test('rename, archive and delete (to the Trash, never while open)', async () => {
   const w = world();
   const dir = projectDir(w.claude, '/code/app');
@@ -666,15 +972,20 @@ test('bulk: several sessions opened, archived, moved and deleted at once; open o
   assert.deepEqual(await openMany(w.sessions, all), { opened: 3, elsewhere: [], failed: [] });
   assert.deepEqual(w.tabs.opened, [A, B, C], 'one after another, in the order given');
 
-  assert.deepEqual(await moveMany(w.sessions, all, 'work'), {
+  assert.deepEqual(await moveMany(w.sessions, all, 'work', undefined), {
     moved: 3,
     here: ['b'],
     elsewhere: [],
+    copied: [],
+    compacted: [],
+    kept: [],
+    open: [],
+    stopped: false,
     signedIn: true,
     failed: [],
   });
   for (const id of [A, B, C]) assert.equal(w.assignments.accountOf(id), 'work');
-  const nowhere = await moveMany(w.sessions, all, 'nope');
+  const nowhere = await moveMany(w.sessions, all, 'nope', undefined);
   assert.equal(nowhere.moved, 0);
   assert.deepEqual(
     nowhere.failed.map((f) => f.title),
@@ -858,6 +1169,7 @@ test('sidebar state: accounts with usage, sessions by account, notices', async (
     platform: w.platform,
     compat: w.compat,
     transcripts: new TranscriptReader(),
+    refusals: new Refusals(),
     log: w.log,
     pick: w.pick,
   } as unknown as App;
@@ -902,4 +1214,90 @@ test('sidebar state: accounts with usage, sessions by account, notices', async (
   assert.equal(work?.usageError, 'Claude Code’s CLI failed (exit code 1).');
   release();
   await underWay;
+});
+
+test('sidebar state: a session Claude Code refused on its account now gets a notice to move it back', async () => {
+  const w = world();
+  const folder = '/code/app';
+  const dir = projectDir(w.claude, folder);
+  fs.mkdirSync(dir, { recursive: true });
+  const WORK = 'bbbbbbbb-0000-4000-8000-000000000002';
+  fs.writeFileSync(
+    w.store.configFile('work'),
+    JSON.stringify({ oauthAccount: { emailAddress: 'me@work.example', accountUuid: WORK } }),
+  );
+  const DEFAULT = 'aaaaaaaa-0000-4000-8000-000000000001'; // the default login's, in lower case
+  const refused = (id: string, title: string, owner: string): string =>
+    [
+      line({ type: 'session-owner', accountUuid: owner, via: 'login', sessionId: id }),
+      line({ type: 'ai-title', aiTitle: title, sessionId: id }),
+      line({
+        isSidechain: false,
+        type: 'assistant',
+        timestamp: '2026-12-18T23:36:19.670Z',
+        message: {
+          model: '<synthetic>',
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Nothing was sent' }],
+        },
+        apiError: 'stored_login_refused',
+        apiErrorParams: { refusal: 'session_owner_profile' },
+        isApiErrorMessage: true,
+        sessionId: id,
+      }),
+    ].join('');
+  fs.writeFileSync(path.join(dir, `${A}.jsonl`), refused(A, 'Began on default, moved to work', DEFAULT));
+  fs.writeFileSync(path.join(dir, `${B}.jsonl`), refused(B, 'Refused on its own account', WORK));
+  fs.writeFileSync(path.join(dir, `${C}.jsonl`), refused(C, 'Already moved back', DEFAULT));
+  fs.writeFileSync(
+    path.join(dir, `${D}.jsonl`),
+    refused(D, 'Began on a stranger', 'ffffffff-0000-4000-8000-000000000009'),
+  );
+  const t0 = Date.now() / 1000;
+  [A, B, C, D].forEach((id, i) => fs.utimesSync(path.join(dir, `${id}.jsonl`), t0 - i, t0 - i)); // A newest
+  w.assignments.set(A, 'work', 'moved');
+  w.assignments.set(B, 'work', 'moved');
+  w.assignments.set(C, 'default', 'moved');
+  w.assignments.set(D, 'work', 'moved');
+  const E = '55555555-5555-4555-8555-555555555555';
+  fs.writeFileSync(path.join(dir, `${E}.jsonl`), refused(E, 'Archived', DEFAULT));
+  w.assignments.set(E, 'work', 'moved');
+  w.archive.set(E, true);
+  const refusals = new Refusals();
+  const app = {
+    usage: { isRefreshing: () => false, lastError: () => undefined },
+    store: w.store,
+    assignments: w.assignments,
+    archive: w.archive,
+    scanner: w.scanner,
+    platform: w.platform,
+    compat: w.compat,
+    transcripts: new TranscriptReader(),
+    refusals,
+    log: w.log,
+    pick: w.pick,
+  } as unknown as App;
+  // The checks passed in carry what the last build found; this build's findings replace them.
+  const stale = { id: `refused-${C}`, level: 'error' as const, title: 'stale' };
+  const { state } = await buildSidebarState(app, [folder], [stale]);
+  assert.deepEqual(state.notices, [
+    {
+      id: `refused-${A}`,
+      level: 'error',
+      text: 'Claude Code won’t continue “Began on default, moved to work” on work. It began on default.',
+      action: { label: 'Move Back', command: 'manyHats.moveBack', session: A },
+    },
+    {
+      id: `refused-${D}`,
+      level: 'error',
+      text: 'Claude Code won’t continue “Began on a stranger” on work.',
+    },
+  ]);
+  assert.deepEqual(
+    refusals.list().map((r) => [r.id, r.on, r.owner]),
+    [
+      [A, 'work', 'default'],
+      [D, 'work', undefined],
+    ],
+  );
 });

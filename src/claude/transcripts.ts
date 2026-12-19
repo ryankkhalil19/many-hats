@@ -8,7 +8,12 @@
  * Which account a session belongs to is deliberately NOT read from here. A transcript carries a
  * {"type":"session-owner"}, but that's the login the session was first saved under, which Claude
  * Code writes again unchanged on every resume. It says nothing about where the session runs now;
- * Many Hats keeps its own record of that (state/assignments).
+ * Many Hats keeps its own record of that (state/assignments). The owner is read for two things.
+ * Claude Code can refuse to continue a session on an account other than its owner ("Nothing was
+ * sent: this session can't continue on your current sign-in"), so a move to another login is made
+ * as a copy that login owns (moveKind in services/refusals.ts). And a refusal is explained: Claude
+ * Code saves it as a synthetic assistant message with "apiError":"stored_login_refused", and the
+ * sidebar offers to move the session back to its owner.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -23,6 +28,20 @@ export interface TranscriptFacts {
   aiTitle?: string;
   summary?: string;
   lastPrompt?: string;
+  /** The account ID in its latest session-owner record: the login Claude Code says it began on. */
+  owner?: string;
+  /** The organization in that record, if it names one. */
+  ownerOrg?: string;
+  /** Set while the session's latest reply is Claude Code refusing to send it on this sign-in. */
+  refusal?: Refusal;
+}
+
+/** Claude Code's refusal to continue a session on the sign-in it was resumed on. */
+export interface Refusal {
+  /** When it was saved (ISO), if the record says. */
+  at?: string;
+  /** Claude Code's reason, e.g. "session_owner_profile", if the record says. */
+  reason?: string;
 }
 
 export interface SessionInfo {
@@ -32,11 +51,28 @@ export interface SessionInfo {
   renamed: boolean;
   mtimeMs: number;
   size: number;
+  owner?: string;
+  ownerOrg?: string;
+  refusal?: Refusal;
 }
 
-// Claude Code writes these entries as single lines starting {"type":"…". Quotes inside message
-// text are escaped (\"type\"), so these can't match what someone typed.
-const MARKERS = ['"type":"custom-title"', '"type":"ai-title"', '"type":"last-prompt"', '"type":"summary"'];
+// Claude Code writes these entries as single lines with a top-level {"type":"…"}. Quotes inside
+// message text are escaped (\"type\"), so a line's "type":" keys are its records' own, and these
+// can't match what someone typed.
+const TYPE_KEY = '"type":"';
+const FACTS = new Set(['custom-title', 'ai-title', 'last-prompt', 'summary', 'session-owner']);
+/**
+ * Every reply is one line with this type at its top level, and no other record nests one (checked
+ * against 268,000 replies in real transcripts).
+ */
+const REPLY = 'assistant';
+const USER = 'user';
+const REFUSED = '"apiError":"stored_login_refused"';
+const SIDECHAIN = '"isSidechain":true';
+const SYNTHETIC = '"model":"<synthetic>"';
+const COMPACTED = '"subtype":"compact_boundary"';
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+const REASON = /^[a-z0-9_.-]{1,64}$/i;
 const MAX_FACT_LINE = 256 * 1024;
 const CHUNK = 1 << 20;
 const NEWLINE = 0x0a;
@@ -121,14 +157,18 @@ export class TranscriptReader {
       } catch {
         continue; // gone meanwhile
       }
-      sessions.push({
+      const info: SessionInfo = {
         id,
         file,
         title: titleOf(facts),
         renamed: Boolean(facts.customTitle),
         mtimeMs: facts.mtimeMs,
         size: facts.size,
-      });
+      };
+      if (facts.owner) info.owner = facts.owner;
+      if (facts.ownerOrg) info.ownerOrg = facts.ownerOrg;
+      if (facts.refusal) info.refusal = facts.refusal;
+      sessions.push(info);
     }
     return sessions;
   }
@@ -157,15 +197,25 @@ export class TranscriptReader {
 }
 
 function absorb(facts: TranscriptFacts, line: string): void {
-  if (line.length > MAX_FACT_LINE || !MARKERS.some((m) => line.includes(m))) return;
-  let e: unknown;
-  try {
-    e = JSON.parse(line);
-  } catch {
+  if (line.length > MAX_FACT_LINE) {
+    // Too long to be a fact or a refusal, and looked at only while a refusal stands (long lines
+    // are most of a transcript's bytes): a long reply after it means it's no longer the last.
+    if (facts.refusal && line.includes(`${TYPE_KEY}${REPLY}"`) && !line.includes(SIDECHAIN))
+      delete facts.refusal;
     return;
   }
-  if (typeof e !== 'object' || e === null) return;
-  const o = e as Record<string, unknown>;
+  const kind = kindOf(line);
+  if (kind === REPLY) {
+    // Every reply settles whether the latest one is a refusal; a subagent's isn't the session's.
+    if (line.includes(SIDECHAIN)) return;
+    const refusal = line.includes(REFUSED) ? refusalIn(line) : undefined;
+    if (refusal) facts.refusal = refusal;
+    else delete facts.refusal;
+    return;
+  }
+  if (!kind) return;
+  const o = record(line);
+  if (!o) return;
   const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
   switch (o.type) {
     case 'custom-title':
@@ -180,8 +230,65 @@ function absorb(facts: TranscriptFacts, line: string): void {
     case 'last-prompt':
       facts.lastPrompt = text(o.lastPrompt) ?? facts.lastPrompt;
       break;
+    case 'session-owner': {
+      const owner = text(o.accountUuid)?.toLowerCase();
+      if (!owner) break;
+      facts.owner = owner;
+      const org = text(o.organizationUuid)?.toLowerCase();
+      if (org) facts.ownerOrg = org;
+      else delete facts.ownerOrg;
+      break;
+    }
     default:
   }
+}
+
+/** The line's reply or fact type, if it has one: one pass over its "type" keys. */
+function kindOf(line: string): string | undefined {
+  let found: string | undefined;
+  for (let i = line.indexOf(TYPE_KEY); i !== -1; i = line.indexOf(TYPE_KEY, i + TYPE_KEY.length)) {
+    const start = i + TYPE_KEY.length;
+    const value = line.slice(start, line.indexOf('"', start));
+    if (value === REPLY) return REPLY;
+    if (FACTS.has(value)) found = value;
+  }
+  return found;
+}
+
+function firstType(line: string): string | undefined {
+  const i = line.indexOf(TYPE_KEY);
+  if (i < 0) return undefined;
+  const start = i + TYPE_KEY.length;
+  return line.slice(start, line.indexOf('"', start));
+}
+
+function record(line: string): Record<string, unknown> | undefined {
+  try {
+    const v: unknown = JSON.parse(line);
+    return typeof v === 'object' && v !== null && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The refusal in a reply line, if it is Claude Code's own (a synthetic reply, not the model's). */
+function refusalIn(line: string): Refusal | undefined {
+  const o = record(line);
+  if (o?.type !== 'assistant' || o.apiError !== 'stored_login_refused') return undefined;
+  const message = o.message;
+  const model =
+    typeof message === 'object' && message !== null ? (message as { model?: unknown }).model : undefined;
+  if (model !== '<synthetic>') return undefined;
+  // Both end up in the diagnostics report: kept only in the shape Claude Code writes them.
+  const refusal: Refusal = {};
+  if (typeof o.timestamp === 'string' && ISO_TIME.test(o.timestamp)) refusal.at = o.timestamp;
+  const params = o.apiErrorParams;
+  const reason =
+    typeof params === 'object' && params !== null ? (params as { refusal?: unknown }).refusal : undefined;
+  if (typeof reason === 'string' && REASON.test(reason)) refusal.reason = reason;
+  return refusal;
 }
 
 /** The title Claude Code shows: a rename, else its own title, else the last prompt. */
@@ -190,6 +297,64 @@ export function titleOf(f: TranscriptFacts): string {
   const t = raw.replace(/\s+/g, ' ').trim();
   if (!t) return 'Untitled';
   return t.length > MAX_TITLE ? `${t.slice(0, MAX_TITLE - 3)}…` : t;
+}
+
+/** What a transcript holds of its conversation since its last compaction, for checking a copy. */
+export interface ConversationCount {
+  /** The model's replies: the session's own, not its subagents', and not Claude Code's errors. */
+  replies: number;
+  /** The session's user lines: prompts, tool results and summaries. */
+  userLines: number;
+  /** Whether it was compacted: then a copy starts at the last compaction, and has it too. */
+  compacted: boolean;
+}
+
+/**
+ * Counts a transcript's conversation since its last compaction. A copy Claude Code makes starts at
+ * that compaction and has every reply and user line from there (and may have more: a compaction
+ * keeps recent messages, and the copy writes them after its boundary). Claude Code's errors and
+ * refusals are "<synthetic>" replies, and aren't counted. A record's own type is its first "type"
+ * key: Claude Code writes it before the message.
+ */
+export function conversationCount(file: string): ConversationCount {
+  const out: ConversationCount = { replies: 0, userLines: 0, compacted: false };
+  const count = (line: string): void => {
+    if (line.includes(SIDECHAIN)) return;
+    if (kindOf(line) === REPLY) {
+      if (!line.includes(SYNTHETIC)) out.replies++;
+    } else if (firstType(line) === USER) {
+      out.userLines++;
+    } else if (line.length <= MAX_FACT_LINE && line.includes(COMPACTED)) {
+      const o = record(line);
+      if (o?.type !== 'system' || o.subtype !== 'compact_boundary') return;
+      out.replies = 0;
+      out.userLines = 0;
+      out.compacted = true;
+    }
+  };
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(CHUNK);
+    let carry = Buffer.alloc(0);
+    for (
+      let got = fs.readSync(fd, buf, 0, CHUNK, null);
+      got > 0;
+      got = fs.readSync(fd, buf, 0, CHUNK, null)
+    ) {
+      const data = carry.length ? Buffer.concat([carry, buf.subarray(0, got)]) : buf.subarray(0, got);
+      const last = data.lastIndexOf(NEWLINE);
+      if (last < 0) {
+        carry = Buffer.from(data);
+        continue;
+      }
+      for (const line of data.toString('utf8', 0, last).split('\n')) count(line);
+      carry = Buffer.from(data.subarray(last + 1));
+    }
+    if (carry.length) count(carry.toString('utf8'));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return out;
 }
 
 /**

@@ -5,6 +5,7 @@
  */
 import * as fs from 'node:fs';
 import { installLauncher, launcherStatus } from './launcher';
+import type { Refusal } from './refusals';
 import { isStaleLauncher, type Layout } from '../state/layout';
 import { FEATURE_LABELS, type Compat } from '../claude/compat';
 import { statOrUndefined } from '../infra/fsx';
@@ -19,8 +20,10 @@ export interface HealthCheck {
   detail?: string;
   /** A repair that's safe to make without asking. */
   repair?: () => Promise<void>;
-  /** A command the user can run to deal with it (an id the UI knows). */
-  action?: { label: string; command: string };
+  /** A command the user can run to deal with it (an id the UI knows), for one session if it names one. */
+  action?: { label: string; command: string; session?: string };
+  /** What the diagnostics report says instead of the title and detail, when those name something private. */
+  report?: string;
 }
 
 /** claudeCode.claudeProcessWrapper as set at each level. */
@@ -39,6 +42,8 @@ export interface HealthDeps {
   setWrapper: (value: string) => Promise<void>;
   claudeExtensionInstalled: () => boolean;
   claudeBinary: () => string | undefined;
+  /** Sessions Claude Code refuses to continue where they are, as the sidebar last found them. */
+  refusals?: () => readonly Refusal[];
 }
 
 export function checkHealth(deps: HealthDeps): HealthCheck[] {
@@ -144,7 +149,44 @@ export function checkHealth(deps: HealthDeps): HealthCheck[] {
       action: { label: 'Collect Diagnostics', command: 'manyHats.collectDiagnostics' },
     });
   }
+
+  for (const r of deps.refusals?.() ?? []) checks.push(refusalCheck(r));
   return checks;
+}
+
+const REFUSED = 'refused-';
+
+/**
+ * A session Claude Code refuses to continue on the account it's on. Never repaired without asking:
+ * moving it back changes which account's usage it spends, so it's offered as an action.
+ */
+export function refusalCheck(r: Refusal): HealthCheck {
+  const said =
+    'Claude Code saved the reply “Nothing was sent: this session can’t continue on your current sign-in.”';
+  const copy = `To keep it on ${r.on}, use “Continue in a copy” in its tab, or Copy to Account, then archive this one to clear this notice.`;
+  const when = r.at ? `, at ${r.at}` : '';
+  const why = r.reason ? `, reason ${r.reason}` : '';
+  if (r.owner === undefined)
+    return {
+      id: `${REFUSED}${r.id}`,
+      level: 'error',
+      title: `Claude Code won’t continue “${r.title}” on ${r.on}.`,
+      detail: `${said} It began on another sign-in, which isn’t one of the accounts signed in here. ${copy}`,
+      // Account names must end at a space, comma or bracket for the report to anonymize them.
+      report: `Claude Code refused session ${r.id} on ${r.on}, and it began on a sign-in that isn’t one of these accounts (refused${when}${why}).`,
+    };
+  return {
+    id: `${REFUSED}${r.id}`,
+    level: 'error',
+    title: `Claude Code won’t continue “${r.title}” on ${r.on}. It began on ${r.owner}.`,
+    detail: `${said} Moving it back to ${r.owner} lets it continue. ${copy}`,
+    action: { label: 'Move Back', command: 'manyHats.moveBack', session: r.id },
+    report: `Claude Code refused session ${r.id} on ${r.on}, and it began on ${r.owner} (refused${when}${why}).`,
+  };
+}
+
+export function isRefusalCheck(c: HealthCheck): boolean {
+  return c.id.startsWith(REFUSED);
 }
 
 /** Apply every safe repair. @returns the titles of what was repaired */

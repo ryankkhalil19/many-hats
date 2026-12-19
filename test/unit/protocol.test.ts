@@ -27,6 +27,11 @@ test('webview messages: the known ones pass, checked field by field', () => {
     type: 'notice',
     command: 'manyHats.repair',
   });
+  assert.deepEqual(parseToHost({ type: 'notice', command: 'manyHats.moveBack', session: A }), {
+    type: 'notice',
+    command: 'manyHats.moveBack',
+    session: A,
+  });
   assert.deepEqual(parseToHost({ type: 'copyId', id: A }), { type: 'copyId', id: A });
   for (const t of ['new', 'pick', 'signIn', 'removeAccount', 'refreshUsage'])
     assert.deepEqual(parseToHost({ type: t, account: 'work' }), { type: t, account: 'work' });
@@ -46,6 +51,8 @@ test('webview messages: anything else is dropped', () => {
     { type: 'archive', id: A, archived: 'yes' },
     { type: 'rename', id: A, title: 'x'.repeat(1001) },
     { type: 'notice', command: 'workbench.action.terminal.sendSequence' },
+    { type: 'notice', command: 'manyHats.moveBack', session: '../x' },
+    { type: 'notice', command: 'manyHats.moveBack', session: 7 },
     { type: 'delete' },
   ]) {
     assert.equal(parseToHost(m), undefined, JSON.stringify(m));

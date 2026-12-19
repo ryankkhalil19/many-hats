@@ -1,7 +1,8 @@
 /**
  * A redacted report for bug reports: versions, health checks, Claude Code format issues, counts
  * and the launcher's recent decisions. No emails, tokens or home path; account names are replaced
- * by "account-1", "account-2"… since they can name a client or employer.
+ * by "account-1", "account-2"… since they can name a client or employer. Session titles are left
+ * out (a check that names one gives its own wording for the report).
  */
 import * as fs from 'node:fs';
 import type { HealthCheck, WrapperSetting } from './health';
@@ -57,7 +58,7 @@ export function diagnosticsReport(input: DiagnosticsInput, home?: string): strin
     '',
     '### Health',
     ...(input.health.length
-      ? input.health.map((c) => `- [${c.level}] ${c.title}${c.detail ? ` ${c.detail}` : ''}`)
+      ? input.health.map((c) => `- [${c.level}] ${c.report ?? `${c.title}${c.detail ? ` ${c.detail}` : ''}`}`)
       : ['- all checks pass']),
     '',
     '### Claude Code format checks',

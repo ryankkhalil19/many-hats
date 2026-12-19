@@ -9,7 +9,7 @@ import {
   isSessionId,
 } from '../../src/core/ids';
 import { A } from '../helpers/home';
-import { failureText, sessionsText, titleList } from '../../src/ui/text';
+import { failureText, removalDetail, sessionsText, titleList } from '../../src/ui/text';
 
 test('account names: lowercase, short, safe in a path; "default" is the main login', () => {
   for (const bad of ['', 'Work', '-x', '_x', 'a b', '../x', 'x'.repeat(33), '.backups', 'a/b', 'é']) {
@@ -73,4 +73,25 @@ test('bulk messages: counts, a short list of titles, and what failed', () => {
     ]),
     'Couldn\'t delete 4 sessions. "a": open; "b": gone; "c": gone; and 1 more',
   );
+});
+
+test('removing an account: the dialog counts in words that agree', () => {
+  const one = removalDetail('dev', '~/.many-hats/accounts/dev', { conversations: 1, windows: 1, busy: 1 });
+  assert.match(one, /moves ~\/\.many-hats\/accounts\/dev to the Trash\./);
+  assert.match(
+    one,
+    /1 conversation belongs to it\. It’ll stop reopening on dev and start on the window’s account/,
+  );
+  assert.match(one, /New tabs in 1 window start on it\./);
+  assert.match(
+    one,
+    /1 Claude process runs on it right now, in this or another window\. Close that tab first or it stops working\./,
+  );
+  const two = removalDetail('dev', '~/x', { conversations: 2, windows: 3, busy: 2 });
+  assert.match(two, /2 conversations belong to it\. They’ll stop reopening/);
+  assert.match(two, /New tabs in 3 windows start on it\./);
+  assert.match(two, /2 Claude processes run on it .* Close those tabs first or they stop working\./);
+  const none = removalDetail('dev', '~/x', { conversations: 0, windows: 0, busy: 0 });
+  assert.doesNotMatch(none, /conversation|window|process/);
+  assert.match(none, /Sign In Again or Refresh Usage fixes that and keeps all of this\.$/);
 });

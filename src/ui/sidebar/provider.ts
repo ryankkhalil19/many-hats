@@ -15,6 +15,7 @@ import { removeAccount, addAccount, signIn } from '../commands/accounts';
 import { copySession, moveSession, newSession, openSession } from '../commands/tabs';
 import { runBulk } from '../commands/bulk';
 import { buildSidebarState, type KnownSession } from './state';
+import { scanRefusals } from '../refusals';
 import { projectDir } from '../../claude/paths';
 import { UserError } from '../../core/errors';
 import { extraOrUndefined } from '../../core/ids';
@@ -23,6 +24,9 @@ import { parseToHost, singleOf, type ToHost, type ToWebview } from '../../shared
 
 export const VIEW_ID = 'manyHats.sidebar';
 
+/** How often a hidden sidebar looks for refused sessions. */
+const HIDDEN_SCAN_MS = 30_000;
+
 export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   private view: vscode.WebviewView | undefined;
   private lastJson = '';
@@ -30,6 +34,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
   private timer: NodeJS.Timeout | undefined;
   private building = false;
   private again = false;
+  private scannedAt = 0;
   private readonly watchers: fs.FSWatcher[] = [];
   private readonly ticker: NodeJS.Timeout;
 
@@ -106,6 +111,20 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     this.timer = setTimeout(() => void this.push(), ms);
   }
 
+  /**
+   * While the sidebar is hidden or was never opened, still look for refused sessions now and then,
+   * so the status bar can warn of one.
+   */
+  private scanWhileHidden(): void {
+    if (Date.now() - this.scannedAt < HIDDEN_SCAN_MS) return;
+    this.scannedAt = Date.now();
+    try {
+      scanRefusals(this.app, localFolders());
+    } catch (e) {
+      this.app.log.warn(`couldn't look for refused sessions: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   dispose(): void {
     clearTimeout(this.timer);
     clearInterval(this.ticker);
@@ -115,7 +134,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
   /** Rebuild and send the state, if the view is showing and something changed. */
   private async push(force = false): Promise<void> {
     const view = this.view;
-    if (!view || (!view.visible && !force)) return;
+    if (!view || (!view.visible && !force)) {
+      this.scanWhileHidden();
+      return;
+    }
     if (this.building) {
       this.again = true;
       return;
@@ -154,7 +176,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     return ids.flatMap((id) => {
       const s = this.known.get(id.toLowerCase());
       return s
-        ? [{ id, title: s.title, folder: s.folder, projectFolder: s.projectFolder, running: s.running }]
+        ? [
+            {
+              id,
+              title: s.title,
+              folder: s.folder,
+              projectFolder: s.projectFolder,
+              running: s.running,
+              owner: s.owner,
+              ownerOrg: s.ownerOrg,
+            },
+          ]
         : [];
     });
   }
@@ -243,7 +275,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         vscode.window.setStatusBarMessage('Session ID copied', 2000);
         return true;
       case 'notice':
-        await vscode.commands.executeCommand(m.command);
+        await vscode.commands.executeCommand(m.command, ...(m.session ? [m.session] : []));
         return false;
       case 'bulk': {
         // One session: exactly what its own menu does (a copy is named, then opened).

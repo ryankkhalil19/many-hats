@@ -1,13 +1,17 @@
 /** Opening, starting, moving and copying Claude Code tabs, with the prompts around them. */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { App } from '../app';
 import { localFolders } from '../host';
+import { loginsOf, scanRefusals } from '../refusals';
 import { emailOf, pickAccount } from '../pickers';
 import { label, notSignedIn, tildify } from '../text';
 import { signIn, addAccount, removeAccount, signInPicker } from './accounts';
 import { copyName, defaultCopyName } from '../../claude/fork';
-import { folderOfSession } from '../../claude/paths';
+import { folderOfSession, projectDir } from '../../claude/paths';
 import { extraOrUndefined } from '../../core/ids';
+import { moveKind } from '../../services/refusals';
 import type { MoveOutcome } from '../../services/sessions';
 
 const reloadWindow = (): Thenable<unknown> => vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -101,7 +105,7 @@ export async function newSession(app: App, name: string | undefined): Promise<vo
   app.refresh();
   if (outcome.started && outcome.startedOn !== undefined && outcome.startedOn !== outcome.expected) {
     void vscode.window.showWarningMessage(
-      `The new Claude Code tab started on "${outcome.startedOn}", not "${outcome.expected}". Use Move in the Many Hats sidebar to put it on the right account.`,
+      `The new Claude Code tab started on "${outcome.startedOn}", not "${outcome.expected}". Close it and start a new one, or use Move in the Many Hats sidebar.`,
     );
   }
 }
@@ -152,11 +156,83 @@ export async function copySession(
   await openSession(app, outcome.id, outcome.name);
 }
 
-/** Put a session on another account from its next start; offer to restart it now if it's open here. */
+/**
+ * Move a session to an account. To the login it belongs to (or one with no owner yet), it starts
+ * there from its next start: offer to restart it now if it's open here. To another login, Claude
+ * Code copies it there and the original goes to the Trash (moveKind, replaceSession).
+ */
 export async function moveSession(app: App, id: string, account: string, title: string): Promise<void> {
+  const { defaultDir } = app.store;
+  const folder = folderOfSession(defaultDir, localFolders(), id);
+  const file = folder
+    ? path.join(projectDir(defaultDir, folder), `${id}.jsonl`)
+    : transcriptAnywhere(defaultDir, id);
+  let owner: { owner?: string | undefined; ownerOrg?: string | undefined } = {};
+  try {
+    if (file) owner = app.transcripts.facts(file);
+  } catch {
+    // gone meanwhile: nothing to copy, so it's assigned
+  }
+  const login = loginsOf(app).find((l) => l.account === account);
+  const kind = moveKind(owner, login);
+  if (kind === 'signIn') {
+    const go = await vscode.window.showWarningMessage(
+      `Sign in to "${account}" first. Claude Code ties "${title}" to the login it began on, and Many Hats needs "${account}"’s login to tell whether moving it there takes a copy.`,
+      'Sign In',
+    );
+    if (go) signIn(app, extraOrUndefined(account));
+    return;
+  }
+  if (kind === 'copy' && !folder) {
+    void vscode.window.showWarningMessage(
+      `"${title}" began on another login, so moving it to "${account}" means Claude Code copies it there. Many Hats does that only for sessions in this window’s folders: open its folder, then move it from the Many Hats sidebar.`,
+    );
+    return;
+  }
+  if (kind === 'copy' && folder && login) {
+    if (app.scanner.running().some((t) => t.sessionId?.toLowerCase() === id.toLowerCase())) {
+      const go = await vscode.window.showWarningMessage(
+        `"${title}" is open. Claude Code ties it to the login it began on, so moving it to "${account}" makes a copy there and sends the original to the Trash, which can’t happen while it’s open. Close its tab, then move it from the Many Hats sidebar, or copy it now and keep the original.`,
+        'Copy Instead',
+      );
+      if (go) await copySession(app, id, account, title, folder);
+      return;
+    }
+    const out = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Moving "${title}" to ${account}…` },
+      () => app.sessions.replaceSession(id, account, folder, login),
+    );
+    scanRefusals(app, localFolders());
+    app.refresh();
+    const earlier = out.compacted
+      ? ' Its messages from before its last compaction aren’t in the copy: they’re in the original, in the Trash.'
+      : '';
+    if (out.kept)
+      void vscode.window.showWarningMessage(
+        `"${title}" is now on "${account}", but the original couldn’t go to the Trash (${out.kept}), so it’s listed twice. Delete the one on the old account.`,
+      );
+    else
+      void vscode.window.showInformationMessage(
+        `Moved "${title}" to "${account}". Claude Code ties a conversation to the login it began on, so it copied this one there (with a new session ID), and the original went to the Trash.${earlier}`,
+      );
+    return;
+  }
   const outcome = await app.sessions.moveSession(id, account);
+  scanRefusals(app, localFolders()); // one moved back needs no notice now, sidebar shown or not
   app.refresh();
   await afterMove(app, outcome, title, account);
+}
+
+/** A session's transcript in any project folder, for one that isn't in this window's folders. */
+function transcriptAnywhere(claudeDir: string, id: string): string | undefined {
+  const projects = path.join(claudeDir, 'projects');
+  let dirs: string[];
+  try {
+    dirs = fs.readdirSync(projects);
+  } catch {
+    return undefined;
+  }
+  return dirs.map((d) => path.join(projects, d, `${id}.jsonl`)).find((f) => fs.existsSync(f));
 }
 
 async function afterMove(app: App, outcome: MoveOutcome, title: string, account: string): Promise<void> {
@@ -179,7 +255,25 @@ async function afterMove(app: App, outcome: MoveOutcome, title: string, account:
   }
 }
 
-/** Command: make an open tab run on another account from its next start. */
+/**
+ * Command (from a notice or "Check and Repair Setup"): move the session Claude Code refused back to
+ * the account it began on, if it still needs it.
+ */
+export async function moveBack(app: App, id: string | undefined): Promise<void> {
+  const want = id?.toLowerCase();
+  const r = want ? scanRefusals(app, localFolders()).find((x) => x.id === want) : undefined;
+  if (!r?.owner) {
+    app.refresh();
+    void vscode.window.showInformationMessage('Many Hats: that session doesn’t need moving back any more.');
+    return;
+  }
+  await moveSession(app, r.id, r.owner, r.title);
+}
+
+/**
+ * Command: make an open tab run on another account from its next start. One that began on another
+ * login is copied instead, which needs it closed (moveSession says so).
+ */
 export async function moveTab(app: App): Promise<void> {
   await app.scanner.scan();
   const tabs = app.scanner.running().filter((r) => r.sessionId);

@@ -62,7 +62,8 @@ export interface Notice {
   id: string;
   level: 'info' | 'warning' | 'error';
   text: string;
-  action?: { label: string; command: string };
+  /** A command to run, for one session if it names one. */
+  action?: { label: string; command: string; session?: string };
 }
 
 export interface SidebarState {
@@ -102,7 +103,7 @@ export type ToHost =
   | { type: 'refreshUsage'; account: string }
   | { type: 'usageDetails' }
   | { type: 'copyId'; id: string }
-  | { type: 'notice'; command: string }
+  | { type: 'notice'; command: string; session?: string }
   | BulkMessage;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -181,7 +182,10 @@ export function parseToHost(m: unknown): ToHost | undefined {
         : undefined;
     case 'notice': {
       const command = str(o.command, COMMAND);
-      return command ? { type: 'notice', command } : undefined;
+      if (!command) return undefined;
+      if (o.session === undefined) return { type: 'notice', command };
+      const session = str(o.session, UUID);
+      return session ? { type: 'notice', command, session } : undefined;
     }
     case 'bulk':
       return parseBulk(o, account);

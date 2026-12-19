@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import type { App } from '../app';
 import { pickAccount } from '../pickers';
-import { tildify } from '../text';
+import { removalDetail, tildify } from '../text';
 import { UserError } from '../../core/errors';
 import { accountNameProblem, DEFAULT_ACCOUNT } from '../../core/ids';
 import { setWrapper, wrapperSetting } from '../host';
@@ -74,27 +74,11 @@ export async function removeAccount(app: App, given?: string): Promise<void> {
   if (!chosen || !app.store.exists(chosen)) return;
   const busy = await app.accounts.usersOf(chosen);
   const { conversations, windows } = app.accounts.removalImpact(chosen);
-  const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
   const go = await vscode.window.showWarningMessage(
     `Remove the "${chosen}" account?`,
     {
       modal: true,
-      detail: [
-        `This signs it out on this Mac and moves ${tildify(app.store.dir(chosen))} to the Trash.`,
-        'Conversations, settings and CLAUDE.md live in ~/.claude and stay.',
-        conversations
-          ? `${many(conversations, 'conversation')} belong to it. They’ll stop reopening on it and start on the window’s account for new tabs.`
-          : '',
-        windows
-          ? `New tabs in ${many(windows, 'window')} start on it. They’ll start on the default account instead.`
-          : '',
-        busy
-          ? `${busy} Claude process(es) run on it right now, in this or another window. Close those tabs first or they stop working.`
-          : '',
-        'If it’s signed out or its usage looks old, Sign In Again or Refresh Usage fixes that and keeps all of this.',
-      ]
-        .filter(Boolean)
-        .join(' '),
+      detail: removalDetail(chosen, tildify(app.store.dir(chosen)), { conversations, windows, busy }),
     },
     'Remove',
   );

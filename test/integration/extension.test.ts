@@ -247,6 +247,66 @@ suite('Many Hats in a real editor', () => {
     );
   });
 
+  test('Move Back: a session Claude Code refused goes back to the account it began on', async () => {
+    if (!api.app.store.exists('work')) api.app.accounts.create('work');
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    assert.ok(folder, 'the test editor has a folder');
+    const dir = projectDir(api.app.store.defaultDir, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const config = api.app.store.configFile('work');
+    const before = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : undefined;
+    const W = '77777777-0000-4000-8000-000000000001';
+    const id = '77777777-7777-4777-8777-777777777777';
+    const file = path.join(dir, `${id}.jsonl`);
+    try {
+      // work holds a login (no email: not signed in, so nothing here can start Claude Code on it).
+      fs.writeFileSync(config, JSON.stringify({ oauthAccount: { accountUuid: W } }));
+      const refusal = {
+        parentUuid: null,
+        isSidechain: false,
+        type: 'assistant',
+        timestamp: '2026-12-18T23:36:19.670Z',
+        message: {
+          model: '<synthetic>',
+          role: 'assistant',
+          type: 'message',
+          content: [{ type: 'text', text: 'Nothing was sent' }],
+        },
+        apiError: 'stored_login_refused',
+        apiErrorParams: { refusal: 'session_owner_profile' },
+        isApiErrorMessage: true,
+        sessionId: id,
+      };
+      fs.writeFileSync(
+        file,
+        [
+          { type: 'session-owner', accountUuid: W, sessionId: id },
+          { type: 'ai-title', aiTitle: 'Refused here', sessionId: id },
+          refusal,
+        ]
+          .map((r) => `${JSON.stringify(r)}\n`)
+          .join(''),
+      );
+      api.app.assignments.set(id, 'default', 'moved');
+      await vscode.commands.executeCommand('manyHats.moveBack', '11111111-1111-4111-8111-111111111111');
+      assert.equal(api.app.assignments.accountOf(id), 'default', 'another session’s id moves nothing');
+      await vscode.commands.executeCommand('manyHats.moveBack');
+      assert.equal(api.app.assignments.accountOf(id), 'default', 'nor does none');
+      await vscode.commands.executeCommand('manyHats.moveBack', id);
+      assert.equal(api.app.assignments.accountOf(id), 'work');
+      assert.deepEqual(api.app.refusals.list(), [], 'moved back: no notice');
+      api.app.archive.set(id, true);
+      api.app.assignments.set(id, 'default', 'moved');
+      await vscode.commands.executeCommand('manyHats.moveBack', id);
+      assert.equal(api.app.assignments.accountOf(id), 'default', 'archived: put away, left alone');
+    } finally {
+      if (before === undefined) fs.rmSync(config, { force: true });
+      else fs.writeFileSync(config, before);
+      fs.rmSync(file, { force: true });
+      api.app.archive.set(id, false);
+    }
+  });
+
   let copied: string | undefined;
 
   test('Copy to account: Claude Code forks the session into a new session on that account', async function () {

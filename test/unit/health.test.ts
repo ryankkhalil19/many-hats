@@ -4,7 +4,14 @@ import * as path from 'node:path';
 import test from 'node:test';
 import { Compat } from '../../src/claude/compat';
 import { diagnosticsReport, tailLines } from '../../src/services/diagnostics';
-import { checkHealth, repairAll, type HealthDeps, type WrapperSetting } from '../../src/services/health';
+import {
+  checkHealth,
+  isRefusalCheck,
+  repairAll,
+  type HealthDeps,
+  type WrapperSetting,
+} from '../../src/services/health';
+import { moveKind, ownerAccount, Refusals, refusalOf, type Login } from '../../src/services/refusals';
 import { installLauncher } from '../../src/services/launcher';
 import { housekeeping } from '../../src/services/maintenance';
 import { Archive } from '../../src/state/archive';
@@ -274,4 +281,182 @@ test('housekeeping: forgets records of sessions that are gone, sweeps what crash
   age(path.join(layout.assignmentsDir, B), 10 * DAY);
   housekeeping({ claudeDir, assignments, archive, nextTab, picks, log });
   assert.deepEqual([...assignments.list().keys()], [B]);
+});
+
+test('refusals: a session Claude Code refused needs attention only where moving it back can help', () => {
+  const accountOf: Login[] = [{ account: 'build', accountUuid: 'aaaaaaaa-0000-4000-8000-000000000001' }];
+  const s = {
+    id: A,
+    title: 'UI audit',
+    owner: 'aaaaaaaa-0000-4000-8000-000000000001',
+    refusal: { at: '2026-12-18T23:36:19.670Z', reason: 'session_owner_profile' },
+  };
+  assert.equal(
+    refusalOf({ ...s, refusal: undefined }, { assigned: 'dev', fallback: 'default' }, accountOf),
+    undefined,
+  );
+  assert.deepEqual(refusalOf(s, { assigned: 'dev', fallback: 'default' }, accountOf), {
+    id: A,
+    title: 'UI audit',
+    on: 'dev',
+    owner: 'build',
+    reason: 'session_owner_profile',
+    at: '2026-12-18T23:36:19.670Z',
+  });
+  assert.equal(
+    refusalOf(s, { running: 'dev', assigned: 'dev', fallback: 'default' }, accountOf)?.on,
+    'dev',
+    'open and refused where it runs',
+  );
+  assert.equal(
+    refusalOf(s, { running: 'dev', assigned: 'build', fallback: 'default' }, accountOf),
+    undefined,
+    'already moved back: it goes there when its tab restarts',
+  );
+  assert.equal(
+    refusalOf(s, { assigned: 'build', fallback: 'default' }, accountOf),
+    undefined,
+    'on the account it began on: a move can’t help',
+  );
+  assert.equal(refusalOf(s, { fallback: 'dev' }, accountOf)?.on, 'dev', 'unassigned: where it would start');
+  const stranger = refusalOf(
+    { ...s, owner: 'ffffffff-0000-4000-8000-000000000009' },
+    { assigned: 'dev', fallback: 'default' },
+    accountOf,
+  );
+  assert.equal(stranger?.owner, undefined, 'it began on a sign-in that isn’t one of these accounts');
+  assert.equal(stranger?.on, 'dev');
+  const unowned = refusalOf(
+    { id: A, title: 'x', refusal: {} },
+    { assigned: 'dev', fallback: 'default' },
+    accountOf,
+  );
+  assert.deepEqual(unowned, { id: A, title: 'x', on: 'dev' });
+  const book = new Refusals();
+  assert.deepEqual(book.list(), []);
+  assert.ok(unowned);
+  let changes = 0;
+  const stop = book.onChange(() => changes++);
+  book.set([unowned]);
+  assert.deepEqual(book.list(), [unowned]);
+  book.set([{ ...unowned }]);
+  assert.equal(changes, 1, 'told only when the list changes');
+  book.set([]);
+  assert.equal(changes, 2);
+  stop();
+  book.set([unowned]);
+  assert.equal(changes, 2, 'not after it stops listening');
+});
+
+test('refusals: the owner is the account signed in to that login, in that organization', () => {
+  const U = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const personal = 'dddddddd-0000-4000-8000-000000000001';
+  const team = 'eeeeeeee-0000-4000-8000-000000000002';
+  const both: Login[] = [
+    { account: 'default', accountUuid: U, orgUuid: personal },
+    { account: 'work', accountUuid: U, orgUuid: team },
+    { account: 'other', accountUuid: 'ffffffff-0000-4000-8000-000000000003' },
+  ];
+  assert.equal(ownerAccount(both, U, team), 'work', 'one login, two organizations: the one it began in');
+  assert.equal(ownerAccount(both, U, personal), 'default');
+  assert.equal(ownerAccount(both, U), undefined, 'the transcript doesn’t say which: ambiguous');
+  assert.equal(
+    ownerAccount(both, U, 'cccccccc-0000-4000-8000-000000000009'),
+    undefined,
+    'neither organization',
+  );
+  assert.equal(
+    ownerAccount(both, 'ffffffff-0000-4000-8000-000000000003', team),
+    'other',
+    'that account’s organization unknown',
+  );
+  assert.equal(ownerAccount([{ account: 'work', accountUuid: U }], U, team), 'work');
+  assert.equal(ownerAccount([], U, team), undefined);
+  const refused = { id: A, title: 'x', owner: U, ownerOrg: team, refusal: {} };
+  assert.equal(
+    refusalOf(refused, { assigned: 'default', fallback: 'default' }, both)?.owner,
+    'work',
+    'refused on the same login’s other organization: move it back to the one it began in',
+  );
+  assert.equal(refusalOf(refused, { assigned: 'work', fallback: 'default' }, both), undefined);
+});
+
+test('moves: assigned only to the login a session belongs to, or when it has no owner; otherwise a copy', () => {
+  const U = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const team = 'eeeeeeee-0000-4000-8000-000000000002';
+  const work: Login = { account: 'work', accountUuid: U, orgUuid: team };
+  assert.equal(moveKind({}, work), 'assign', 'no owner yet: nothing for Claude Code to refuse');
+  assert.equal(moveKind({}, undefined), 'assign', 'and the account needn’t be signed in');
+  assert.equal(moveKind({ owner: U, ownerOrg: team }, work), 'assign', 'its own login: same session');
+  assert.equal(moveKind({ owner: U }, work), 'assign', 'the transcript doesn’t name an organization');
+  assert.equal(moveKind({ owner: U, ownerOrg: team }, { account: 'work', accountUuid: U }), 'assign');
+  assert.equal(
+    moveKind({ owner: U, ownerOrg: 'dddddddd-0000-4000-8000-000000000003' }, work),
+    'copy',
+    'the same login in another organization is another owner',
+  );
+  assert.equal(moveKind({ owner: 'ffffffff-0000-4000-8000-000000000003' }, work), 'copy');
+  assert.equal(moveKind({ owner: U }, undefined), 'signIn', 'a copy needs the account signed in');
+});
+
+test('refusals: a check that offers Move Back, never repaired on its own, reported without the title', () => {
+  const r = {
+    id: A,
+    title: 'Acme launch plan',
+    on: 'dev',
+    owner: 'build',
+    at: '2026-12-18T23:36:19Z',
+    reason: 'session_owner_profile',
+  };
+  const { d } = deps({ refusals: () => [r, { id: B, title: 'Side project', on: 'acme-client' }] });
+  const checks = checkHealth(d);
+  assert.deepEqual(
+    checks.map((c) => [c.id, c.level, isRefusalCheck(c)]),
+    [
+      [`refused-${A}`, 'error', true],
+      [`refused-${B}`, 'error', true],
+    ],
+  );
+  const [back, other] = checks;
+  assert.equal(back?.title, 'Claude Code won’t continue “Acme launch plan” on dev. It began on build.');
+  assert.match(
+    back?.detail ?? '',
+    /Moving it back to build lets it continue\. To keep it on dev, use “Continue in a copy”/,
+  );
+  assert.match(back?.detail ?? '', /then archive this one to clear this notice\.$/);
+  assert.deepEqual(back?.action, { label: 'Move Back', command: 'manyHats.moveBack', session: A });
+  assert.equal(back?.repair, undefined, 'moving changes which account’s usage it spends: the user decides');
+  assert.equal(other?.title, 'Claude Code won’t continue “Side project” on acme-client.');
+  assert.equal(other?.action, undefined, 'nowhere to move it back to');
+  assert.match(other?.detail ?? '', /isn’t one of the accounts signed in here/);
+  assert.equal(isRefusalCheck({ id: 'launcher', level: 'error', title: '' }), false);
+  const report = diagnosticsReport({
+    extensionVersion: '1',
+    editor: { name: 'Code', version: '1' },
+    os: { platform: 'darwin', release: '1', arch: 'x64' },
+    claudeExtensionVersion: undefined,
+    cliVersion: undefined,
+    layoutVersion: undefined,
+    wrapper: { global: undefined, workspace: undefined, workspaceFolder: undefined },
+    launcherPath: '/l',
+    accounts: { names: ['acme-client', 'build', 'dev'], signedIn: 3 },
+    assignments: 0,
+    runningTabs: 0,
+    health: checks,
+    compat: [],
+    launcherLog: [],
+  });
+  assert.match(
+    report,
+    new RegExp(
+      `\\[error\\] Claude Code refused session ${A} on account-3, and it began on account-2 \\(refused, at 2026-12-18T23:36:19Z, reason session_owner_profile\\)\\.`,
+    ),
+  );
+  assert.match(
+    report,
+    new RegExp(
+      `refused session ${B} on account-1, and it began on a sign-in that isn’t one of these accounts \\(refused\\)`,
+    ),
+  );
+  assert.doesNotMatch(report, /Acme launch plan|Side project|acme-client/);
 });

@@ -3,7 +3,7 @@
   "hasCompletedOnboarding": true,
   "projects": { "/Users/me/app": { "hasTrustDialogAccepted": true } },
   "oauthAccount": {
-    "accountUuid": "6ec4376e-92dd-4d4f-991a-37a622d8d1dd",
+    "accountUuid": "0a1b2c3d-0000-4000-8000-000000000001",
     "emailAddress": "dev@example.com",
     "organizationUuid": "0b1c2d3e-0000-4000-8000-000000000000",
     "organizationName": "Example Co",
@@ -13,7 +13,7 @@
   },
   "cachedUsageUtilization": {
     "fetchedAtMs": 1794034680000,
-    "accountUuid": "6ec4376e-92dd-4d4f-991a-37a622d8d1dd",
+    "accountUuid": "0a1b2c3d-0000-4000-8000-000000000001",
     "utilization": {
       "five_hour": { "utilization": 26, "resets_at": "2026-11-06T10:39:59.875905+00:00" },
       "seven_day": { "utilization": 3, "resets_at": "2026-11-13T05:59:59.875923+00:00" },

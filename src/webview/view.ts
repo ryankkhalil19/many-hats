@@ -67,7 +67,9 @@ export function notices(list: readonly Notice[]): string {
       (n) =>
         `<div class="notice ${n.level}" role="status">${I.warning}<span class="notice-text">${esc(n.text)}</span>${
           n.action
-            ? `<button class="btn ghost" data-act="notice" data-command="${esc(n.action.command)}">${esc(n.action.label)}</button>`
+            ? `<button class="btn ghost" data-act="notice" data-command="${esc(n.action.command)}"${
+                n.action.session ? ` data-session="${esc(n.action.session)}"` : ''
+              }>${esc(n.action.label)}</button>`
             : ''
         }</div>`,
     )

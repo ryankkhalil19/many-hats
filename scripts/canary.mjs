@@ -120,6 +120,7 @@ function copyRunOf(cli) {
     const original = `${fixture}${leftBehind.map((r) => `${JSON.stringify(r)}\n`).join('')}`;
     const sourceFile = path.join(dir, `${source}.jsonl`);
     fs.writeFileSync(sourceFile, original);
+    const before = fs.statSync(sourceFile);
     const env = {
       PATH: process.env.PATH ?? '',
       HOME: home,
@@ -160,7 +161,10 @@ function copyRunOf(cli) {
       copy,
       name,
       turns,
-      sourceUnchanged: fs.readFileSync(sourceFile, 'utf8') === original,
+      // Moving a session as a copy checks the original's size and time didn't change meanwhile.
+      sourceUnchanged:
+        fs.readFileSync(sourceFile, 'utf8') === original &&
+        fs.statSync(sourceFile).mtimeMs === before.mtimeMs,
       hookRan: fs.existsSync(mark),
     };
   } finally {
@@ -426,7 +430,7 @@ export function checkCopy(run) {
       name: 'copying leaves the original untouched',
       hard: true,
       ok: run.sourceUnchanged === true,
-      why: 'The original is only read.',
+      why: 'The original is only read. A move as a copy refuses when its time changed, so every move would fail.',
     },
     {
       name: 'hooks stay off for a copy',

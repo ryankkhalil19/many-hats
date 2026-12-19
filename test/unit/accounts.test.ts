@@ -101,9 +101,17 @@ test('identity, plan and the email an account should sign in as', () => {
   assert.deepEqual(store.profile('work'), {}, 'a new account has no identity until it signs in');
   fs.writeFileSync(
     store.configFile('work'),
-    JSON.stringify({ oauthAccount: { emailAddress: 'me@work.example' } }),
+    JSON.stringify({
+      oauthAccount: {
+        emailAddress: 'me@work.example',
+        accountUuid: 'AAAAAAAA-0000-4000-8000-000000000001',
+        organizationUuid: 'BBBBBBBB-0000-4000-8000-000000000002',
+      },
+    }),
   );
   assert.equal(store.profile('work').email, 'me@work.example');
+  assert.equal(store.profile('work').accountUuid, 'aaaaaaaa-0000-4000-8000-000000000001');
+  assert.equal(store.profile('work').orgUuid, 'bbbbbbbb-0000-4000-8000-000000000002');
   assert.equal(store.expectedEmail('work'), undefined);
   store.setExpectedEmail('work', '  boss@work.example ');
   assert.equal(store.expectedEmail('work'), 'boss@work.example');
@@ -137,7 +145,7 @@ test('accountOfConfigDir: which account a process runs on, from its CLAUDE_CONFI
 test('accountOfEnv: a login token decides the account whatever CLAUDE_CONFIG_DIR says', () => {
   const { store } = fakeHome();
   store.createFolder('dev');
-  const U = 'f2bc76ac-6026-4f64-8fe2-35e253b9f163';
+  const U = '0d0d0d0d-0000-4000-8000-000000000001';
   const byUuid = new Map([[U, 'dev']]);
   const env = (o: Partial<{ configDir: string; tokenAuth: boolean; tokenAccountUuid: string }>) => ({
     configDir: undefined,

@@ -357,6 +357,17 @@ test('view: notices with an action', () => {
   ]);
   assert.match(html, /notice error/);
   assert.match(html, /data-command="manyHats\.repair"/);
+  assert.doesNotMatch(html, /data-session/);
+  const back = notices([
+    {
+      id: `refused-${A}`,
+      level: 'error',
+      text: 'Claude Code won’t continue “<b>” on dev. It began on build.',
+      action: { label: 'Move Back', command: 'manyHats.moveBack', session: A },
+    },
+  ]);
+  assert.match(back, new RegExp(`data-command="manyHats\\.moveBack" data-session="${A}">Move Back</button>`));
+  assert.match(back, /“&lt;b&gt;”/, 'the title is escaped');
 });
 
 test('view: the saved UI state is checked when the view comes back', () => {

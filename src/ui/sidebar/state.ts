@@ -12,7 +12,8 @@
  */
 import * as path from 'node:path';
 import type { App } from '../app';
-import type { HealthCheck } from '../../services/health';
+import { isRefusalCheck, refusalCheck, type HealthCheck } from '../../services/health';
+import { refusalOf, type Login, type Refusal } from '../../services/refusals';
 import { isAlive, readLiveSessions } from '../../claude/liveSessions';
 import { projectDir } from '../../claude/paths';
 import { usageFromConfig } from '../../claude/profile';
@@ -27,6 +28,9 @@ export interface KnownSession {
   folder: string;
   title: string;
   running: boolean;
+  /** The login its transcript says it belongs to, and that login's organization. */
+  owner?: string | undefined;
+  ownerOrg?: string | undefined;
 }
 
 export async function buildSidebarState(
@@ -39,11 +43,18 @@ export async function buildSidebarState(
   const pick = app.pick.pick;
   const names: (string | undefined)[] = [undefined, ...store.list()];
   const uuids = new Map<string, string>();
+  const logins: Login[] = [];
   const accounts: AccountView[] = names.map((n) => {
     const config = store.readConfig(n);
     const profile = store.profile(n);
     if (profile.accountUuid && !uuids.has(profile.accountUuid))
       uuids.set(profile.accountUuid, n ?? DEFAULT_ACCOUNT);
+    if (profile.accountUuid)
+      logins.push({
+        account: n ?? DEFAULT_ACCOUNT,
+        accountUuid: profile.accountUuid,
+        orgUuid: profile.orgUuid,
+      });
     const view: AccountView = {
       name: n ?? DEFAULT_ACCOUNT,
       signedIn: Boolean(profile.email),
@@ -64,6 +75,7 @@ export async function buildSidebarState(
     return view;
   });
   const running = readLiveSessions(store.defaultDir, isAlive, compat);
+  const refused: Refusal[] = [];
   const archived = archive.list();
   const known = new Map<string, KnownSession>();
   const sessions: SessionView[] = [];
@@ -91,6 +103,15 @@ export async function buildSidebarState(
       } else {
         account = assigned;
       }
+      // An archived session was put away: no notice for it.
+      const refusal = archived.has(s.id)
+        ? undefined
+        : refusalOf(
+            s,
+            { running: run ? account : undefined, assigned, fallback: pick ?? DEFAULT_ACCOUNT },
+            logins,
+          );
+      if (refusal) refused.push(refusal);
       const here = Boolean(run && scanner.isHere(run.pid));
       sessions.push({
         id: s.id,
@@ -103,7 +124,15 @@ export async function buildSidebarState(
         archived: archived.has(s.id),
         folder: path.basename(folder),
       });
-      known.set(s.id, { file: s.file, projectFolder: dir, folder, title: s.title, running: Boolean(run) });
+      known.set(s.id, {
+        file: s.file,
+        projectFolder: dir,
+        folder,
+        title: s.title,
+        running: Boolean(run),
+        owner: s.owner,
+        ownerOrg: s.ownerOrg,
+      });
       if (here && account) {
         const a = accounts.find((x) => x.name === account);
         if (a) a.openHere++;
@@ -111,6 +140,7 @@ export async function buildSidebarState(
     }
   }
   transcripts.prune(files);
+  app.refusals.set(refused);
   const notices: Notice[] = [];
   if (app.pick.missing) {
     notices.push({
@@ -119,7 +149,8 @@ export async function buildSidebarState(
       text: `This window was set to "${app.pick.missing}", which no longer exists, so new tabs start on default.`,
     });
   }
-  for (const c of health) {
+  // Refusals as found just now, not as the checks passed in last saw them.
+  for (const c of [...health.filter((h) => !isRefusalCheck(h)), ...refused.map(refusalCheck)]) {
     const n: Notice = { id: c.id, level: c.level === 'error' ? 'error' : 'warning', text: c.title };
     if (c.action) n.action = c.action;
     else if (c.repair) n.action = { label: 'Repair', command: 'manyHats.repair' };

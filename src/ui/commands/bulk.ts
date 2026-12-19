@@ -4,17 +4,21 @@
  */
 import * as vscode from 'vscode';
 import type { App } from '../app';
+import { localFolders } from '../host';
+import { loginsOf, scanRefusals } from '../refusals';
 import { signIn } from './accounts';
 import { extraOrUndefined } from '../../core/ids';
 import { UserError } from '../../core/errors';
 import {
   archiveMany,
+  copiesToMove,
   copyMany,
   deleteMany,
   moveMany,
   openMany,
   type BulkTarget,
   type Failure,
+  type MoveManyOutcome,
 } from '../../services/bulk';
 import type { BulkMessage } from '../../shared/protocol';
 import { failureText, sessionsText, titleList } from '../text';
@@ -111,9 +115,30 @@ async function deleteAll(app: App, targets: readonly BulkTarget[]): Promise<bool
 }
 
 async function moveAll(app: App, targets: readonly BulkTarget[], account: string): Promise<void> {
-  const out = await moveMany(app.sessions, targets, account);
+  const login = loginsOf(app).find((l) => l.account === account);
+  const copies = copiesToMove(targets, login);
+  const out = copies
+    ? await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Moving ${sessionsText(targets.length)} to ${account}`,
+          cancellable: true,
+        },
+        (progress, token) =>
+          moveMany(app.sessions, targets, account, login, {
+            before: (t, i) =>
+              progress.report({
+                message: `copying "${t.title}" (${i + 1} of ${copies})`,
+                increment: i ? 100 / copies : 0,
+              }),
+            stop: () => token.isCancellationRequested,
+          }),
+      )
+    : await moveMany(app.sessions, targets, account, login);
+  scanRefusals(app, localFolders());
   app.refresh();
   reportFailures('move', out.failed);
+  reportCopies(out, account);
   if (!out.moved) return;
   if (!out.signedIn)
     void vscode.window.showWarningMessage(
@@ -132,6 +157,36 @@ async function moveAll(app: App, targets: readonly BulkTarget[], account: string
   } else {
     done(`Moved ${sessionsText(out.moved)} to ${account}`);
   }
+}
+
+/** What happened to the ones that move as copies (they belong to another login). */
+function reportCopies(out: MoveManyOutcome, account: string): void {
+  const lines: string[] = [];
+  const n = out.copied.length;
+  if (n)
+    lines.push(
+      `Moved ${sessionsText(n)} to "${account}" as ${n === 1 ? 'a copy' : 'copies'}: Claude Code ties a conversation to the login it began on, so it copied ${n === 1 ? 'it' : 'them'} there (with new session IDs) and the original${n === 1 ? '' : 's'} went to the Trash.`,
+    );
+  if (out.stopped) lines.push('Stopped before the rest.');
+  const named = (titles: readonly string[]): string =>
+    titles.length === 1 ? `"${titles[0] ?? ''}"` : sessionsText(titles.length);
+  const one = (titles: readonly string[], a: string, many: string): string =>
+    titles.length === 1 ? a : many;
+  if (out.compacted.length)
+    lines.push(
+      `${named(out.compacted)} ${one(out.compacted, 'was', 'were')} compacted: messages from before the last compaction aren’t in ${one(out.compacted, 'the copy', 'the copies')}, only in ${one(out.compacted, 'the original', 'the originals')}, in the Trash.`,
+    );
+  if (out.open.length)
+    lines.push(
+      `${named(out.open)} ${one(out.open, 'is', 'are')} open, so ${one(out.open, 'it was', 'they were')} left as ${one(out.open, 'it is', 'they are')}: close ${one(out.open, 'its tab', 'their tabs')}, then move ${one(out.open, 'it', 'them')}.`,
+    );
+  if (out.kept.length)
+    lines.push(
+      `${named(out.kept)} ${one(out.kept, 'is', 'are')} on "${account}" now, but ${one(out.kept, 'the original', 'the originals')} couldn’t go to the Trash: delete ${one(out.kept, 'it', 'them')} from the old account.`,
+    );
+  if (!lines.length) return;
+  if (out.open.length || out.kept.length) void vscode.window.showWarningMessage(lines.join(' '));
+  else void vscode.window.showInformationMessage(lines.join(' '));
 }
 
 async function copyAll(app: App, targets: readonly BulkTarget[], account: string): Promise<void> {

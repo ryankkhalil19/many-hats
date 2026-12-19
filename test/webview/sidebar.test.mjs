@@ -512,3 +512,14 @@ test(
     assert.deepEqual(await posted(), [{ type: 'bulk', action: 'delete', ids: [6, 4].map(id) }]);
   },
 );
+
+test('a notice’s button runs its command, for the session it names', { skip }, async () => {
+  await page.eval(`(() => {
+    state.notices = [{ id: 'refused-${id(3)}', level: 'error', text: 'Claude Code won’t continue “x” on work. It began on default.', action: { label: 'Move Back', command: 'manyHats.moveBack', session: '${id(3)}' } }];
+    window.postMessage({ type: 'state', state: JSON.parse(JSON.stringify(state)) }, '*');
+  })()`);
+  await page.until(`document.querySelector('.notice [data-command]') !== null`);
+  await forget();
+  await page.click('.notice [data-command="manyHats.moveBack"]');
+  assert.deepEqual(await posted(), [{ type: 'notice', command: 'manyHats.moveBack', session: id(3) }]);
+});

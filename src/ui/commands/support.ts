@@ -2,7 +2,8 @@
 import * as os from 'node:os';
 import * as vscode from 'vscode';
 import type { App } from '../app';
-import { claudeExtension, wrapperSetting } from '../host';
+import { claudeExtension, localFolders, wrapperSetting } from '../host';
+import { scanRefusals } from '../refusals';
 import { CLAUDE_EXTENSION_ID, ISSUES_URL } from '../text';
 import { DEFAULT_ACCOUNT } from '../../core/ids';
 import { diagnosticsReport, tailLines } from '../../services/diagnostics';
@@ -12,6 +13,7 @@ import { run } from '../../infra/exec';
 
 /** "Check and Repair Setup": apply every safe repair, then report what's left. */
 export async function repair(app: App): Promise<void> {
+  scanRefusals(app, localFolders());
   const repaired = await repairAll(app.health());
   const left = app.health();
   app.refresh();
@@ -34,10 +36,12 @@ export async function repair(app: App): Promise<void> {
     'Collect Diagnostics',
   );
   if (choice === 'Collect Diagnostics') await collectDiagnostics(app);
-  else if (action && choice === action.label) await vscode.commands.executeCommand(action.command);
+  else if (action && choice === action.label)
+    await vscode.commands.executeCommand(action.command, ...(action.session ? [action.session] : []));
 }
 
 export async function collectDiagnostics(app: App): Promise<void> {
+  scanRefusals(app, localFolders());
   const binary = app.claudeBinary();
   const cliVersion = binary
     ? (await run(binary, ['--version'], { timeoutMs: 5000 }).catch(() => undefined))?.trim()

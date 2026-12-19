@@ -1,6 +1,7 @@
 /**
  * What can be done with a session: open it, start a new one on an account, move or copy it to an
- * account, rename, archive or delete it. These return outcomes; the UI decides what to tell the user.
+ * account (moving it to another login is a copy, replaceSession), rename, archive or delete it.
+ * These return outcomes; the UI decides what to tell the user.
  */
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -12,14 +13,23 @@ import type { NextTab } from '../state/nextTab';
 import { cliEnv, QUIET_ENV } from '../claude/cli';
 import type { Compat } from '../claude/compat';
 import { checkCopy, copyName, forkArgs } from '../claude/fork';
-import { isAlive, readLiveSessions, type LiveSession } from '../claude/liveSessions';
-import { projectDir } from '../claude/paths';
-import { renameSession, sessionPaths } from '../claude/transcripts';
+import { isAlive, readLiveSession, readLiveSessions, type LiveSession } from '../claude/liveSessions';
+import { liveSessionsDir, projectDir } from '../claude/paths';
+import {
+  conversationCount,
+  renameSession,
+  sessionPaths,
+  titleOf,
+  TranscriptReader,
+  type ConversationCount,
+} from '../claude/transcripts';
 import { errorText, UserError } from '../core/errors';
+import { lstatOrUndefined, readDirOrEmpty } from '../infra/fsx';
 import { DEFAULT_ACCOUNT, extraOrUndefined } from '../core/ids';
 import type { Runner } from '../infra/exec';
 import type { Logger } from '../infra/log';
 import type { Platform } from '../platform/types';
+import { moveKind, type Login } from './refusals';
 import type { Scanner } from './scanner';
 import type { PickService } from './pick';
 
@@ -57,6 +67,14 @@ export interface CopyOutcome {
   name: string;
   /** Whether the account it's on is signed in, so it can be opened now. */
   signedIn: boolean;
+}
+
+/** A session moved as a copy: the copy, and whether the original went to the Trash. */
+export interface ReplaceOutcome extends CopyOutcome {
+  /** The original was compacted: its messages from before then are only in the original. */
+  compacted: boolean;
+  /** Why the original is still listed, when it couldn't go to the Trash. */
+  kept?: string;
 }
 
 export interface NewOutcome {
@@ -304,6 +322,123 @@ export class SessionService {
     }
     log.info(`session ${id} copied to ${account} as ${copyId}`);
     return { id: copyId, name: clean, signedIn: Boolean(store.profile(extraOrUndefined(account)).email) };
+  }
+
+  /**
+   * Move a session to an account whose login it doesn't belong to (moveKind in
+   * services/refusals.ts): Claude Code copies it there under the original's name, without
+   * "(copy)" (copySession). Once the copy is checked to have every reply the original has since its
+   * last compaction (where a copy starts), the original's conversation goes to the Trash, so the
+   * session isn't listed twice. Its other files stay: the copy still points at the large tool
+   * outputs in the original's folder, and an original put back from the Trash is whole again.
+   * Refused while the original is open, since its tab would go on writing to it; if it's opened
+   * while the copy is made, the copy is thrown away instead.
+   * @param folder the folder the session runs in, whose project folder holds its transcript
+   */
+  async replaceSession(id: string, account: string, folder: string, login: Login): Promise<ReplaceOutcome> {
+    const { store, trash, archive, assignments, log } = this.deps;
+    const busy = this.notNow(id);
+    if (busy) throw new UserError(`${busy}.`);
+    const home = projectDir(store.defaultDir, folder);
+    const original = path.join(home, `${id}.jsonl`);
+    let name: string;
+    let before: fs.Stats;
+    try {
+      name = titleOf(new TranscriptReader().facts(original));
+      before = fs.lstatSync(original);
+    } catch {
+      throw new UserError('That session’s conversation isn’t saved, so there’s nothing to move.');
+    }
+    const copy = await this.copySession(id, account, name, folder);
+    const file = path.join(home, `${copy.id}.jsonl`);
+    const undo = async (why: string): Promise<never> => {
+      log.warn(`moving session ${id} to ${account}: ${why}; the copy ${copy.id} was thrown away`);
+      await this.discardCopy(copy.id, folder, store.configDirOf(extraOrUndefined(account)));
+      throw new UserError(`${why}. Nothing changed.`);
+    };
+    // First: it may have been opened, or written to by a tab this window can't see, meanwhile.
+    const now = lstatOrUndefined(original);
+    const changed = !now || now.size !== before.size || now.mtimeMs !== before.mtimeMs;
+    const late =
+      this.notNow(id) ??
+      (changed ? 'That session changed while it was being copied, so it may be open somewhere' : undefined);
+    if (late) return undo(late);
+    let had: ConversationCount;
+    let has: ConversationCount;
+    let owner: { owner?: string | undefined; ownerOrg?: string | undefined };
+    try {
+      had = conversationCount(original);
+      has = conversationCount(file);
+      owner = new TranscriptReader().facts(file);
+    } catch (e) {
+      return undo(`The copy couldn’t be checked (${errorText(e)})`);
+    }
+    if (had.compacted && !has.compacted)
+      return undo(
+        'Claude Code’s copy doesn’t start at the original’s last compaction. Collect Diagnostics and report it, please',
+      );
+    if (has.replies < had.replies || has.userLines < had.userLines)
+      return undo(
+        `Claude Code’s copy is missing messages the original has since its last compaction (${has.replies} of ${had.replies} replies, ${has.userLines} of ${had.userLines} user lines). Collect Diagnostics and report it, please`,
+      );
+    if (!owner.owner || moveKind(owner, login) !== 'assign')
+      return undo(
+        `Claude Code didn’t make "${account}" the copy’s owner. Sign in to "${account}" again, then move the session again`,
+      );
+    try {
+      await trash.trash(original);
+    } catch (e) {
+      log.warn(`session ${id} was copied to ${account} as ${copy.id}, but stays: ${errorText(e)}`);
+      return { ...copy, compacted: had.compacted, kept: errorText(e) };
+    }
+    try {
+      if (archive.has(id)) archive.set(copy.id, true);
+      archive.set(id, false);
+      assignments.remove(id);
+    } catch (e) {
+      log.warn(`session ${id} moved to ${account}, but its records weren’t all updated: ${errorText(e)}`);
+    }
+    log.info(`session ${id} moved to ${account} as the copy ${copy.id}; its conversation went to the Trash`);
+    return { ...copy, compacted: had.compacted };
+  }
+
+  /**
+   * Why a session can't go to the Trash now: it's open, in this window or another, on any account,
+   * or Claude Code's records of open sessions can't be read, so whether it's open can't be told.
+   */
+  private notNow(id: string): string | undefined {
+    const { store, compat, scanner } = this.deps;
+    const key = id.toLowerCase();
+    const alive = this.deps.alive ?? isAlive;
+    // Every folder of records: ~/.claude's, and an account's own when it isn't linked to it.
+    const dirs = new Map<string, string>();
+    for (const dir of [store.defaultDir, ...store.list().map((n) => store.configDirOf(n))]) {
+      if (dir === undefined) continue;
+      const records = liveSessionsDir(dir);
+      let real = records;
+      try {
+        real = fs.realpathSync(records);
+      } catch {
+        // none: nothing open there
+      }
+      if (!dirs.has(real)) dirs.set(real, dir);
+    }
+    let open = scanner.running().some((t) => t.sessionId?.toLowerCase() === key);
+    let unreadable = compat.isDegraded('liveSessions');
+    for (const dir of dirs.values()) {
+      for (const name of readDirOrEmpty(liveSessionsDir(dir))) {
+        const m = /^(\d+)\.json$/.exec(name);
+        if (!m || !alive(Number(m[1]))) continue;
+        const s = readLiveSession(dir, Number(m[1]));
+        if (!s) unreadable = true;
+        else if (s.sessionId.toLowerCase() === key) open = true;
+      }
+    }
+    if (open)
+      return 'That session is open. Close its tab (and stop it if it’s working), then move it: the original goes to the Trash, so its tab can’t stay open';
+    if (unreadable)
+      return 'Many Hats can’t tell whether that session is open (it can’t read all of Claude Code’s records of open sessions), so it won’t send it to the Trash. Try again in a moment, or use Copy to account instead';
+    return undefined;
   }
 
   /**

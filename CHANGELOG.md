@@ -4,6 +4,20 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- **Sessions Claude Code refuses on their account now.** Claude Code can refuse to continue a session on an account other than the one it began on, with "Nothing was sent: this session can't continue on your current sign-in". Signing in again on that account doesn't help. Many Hats now spots that reply and shows a notice naming the session and the account it began on, with **Move Back**. "Check and Repair Setup" and the diagnostics report list it too.
+
+### Changed
+
+- **Moving a session to an account with another login now moves it as a copy.** Claude Code can refuse to continue a conversation on any login but the one it began on, and turns that check on and off by itself, so a session moved the old way could stop working at any time. Now Claude Code copies the session to the account under the same name, and the original's conversation goes to the Trash once the copy is checked to have all its replies. The copy has a new session ID. A session that's open has to be closed first. Moves back to the login a session began on, and moves of sessions with no owner yet, are unchanged.
+
+### Fixed
+
+- The dialog for removing an account now says "1 conversation belongs to it" and "1 Claude process runs on it", not "1 conversation belong" or "process(es)", and names the account the conversations stop reopening on.
+
 ## [1.2.1] - 2026-12-12
 
 ### Fixed
@@ -98,7 +112,8 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.1...v1.4.0
 [1.2.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.3...v1.2.0
 [1.0.3]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.2...v1.0.3

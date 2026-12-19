@@ -22,6 +22,8 @@ export interface Profile {
   email?: string;
   org?: string;
   accountUuid?: string;
+  /** The organization it's signed in to, in lower case. */
+  orgUuid?: string;
   plan?: string;
   tier?: string;
   role?: string;
@@ -40,6 +42,8 @@ export function profileFromConfig(config: unknown, compat?: Compat): Profile {
   if (org) profile.org = org;
   const uuid = str(a.accountUuid);
   if (uuid) profile.accountUuid = uuid.toLowerCase();
+  const orgUuid = str(a.organizationUuid);
+  if (orgUuid) profile.orgUuid = orgUuid.toLowerCase();
   const plan = ORG_TYPES[str(a.organizationType) ?? ''];
   if (plan) profile.plan = plan;
   if (tier) profile.tier = `Max ${tier}x`;

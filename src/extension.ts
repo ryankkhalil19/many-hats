@@ -24,6 +24,7 @@ import { platformFor } from './platform';
 import { AccountsService } from './services/accounts';
 import { ConfigSync } from './services/configSync';
 import { checkHealth, repairAll, type HealthCheck } from './services/health';
+import { Refusals } from './services/refusals';
 import { installLauncher } from './services/launcher';
 import { housekeeping } from './services/maintenance';
 import { TrustSync } from './services/trustSync';
@@ -148,6 +149,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     env: process.env,
   });
   const transcripts = new TranscriptReader(compat);
+  const refusals = new Refusals();
   const health = (): HealthCheck[] =>
     checkHealth({
       layout,
@@ -158,6 +160,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
       setWrapper: (v) => setWrapper(v),
       claudeExtensionInstalled: () => claudeExtension() !== undefined,
       claudeBinary,
+      refusals: () => refusals.list(),
     });
 
   const views: { sidebar?: SidebarProvider; statusBar?: { render(): void } } = {};
@@ -191,6 +194,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     launcherScript,
     claudeBinary,
     health,
+    refusals,
     refresh: () => {
       views.statusBar?.render();
       views.sidebar?.schedule();
@@ -202,6 +206,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   const sidebar = new SidebarProvider(app);
   views.statusBar = bar;
   views.sidebar = sidebar;
+  const unwatchRefusals = refusals.onChange(() => bar.render());
   context.subscriptions.push(
     bar,
     sidebar,
@@ -210,6 +215,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     }),
     ...registerCommands(app),
     { dispose: () => scanner.dispose() },
+    { dispose: unwatchRefusals },
     { dispose: () => accounts.dispose() },
   );
 

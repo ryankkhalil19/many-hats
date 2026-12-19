@@ -107,7 +107,11 @@ export function bindPointer(sb: Sidebar): void {
         if (t.getAttribute('aria-disabled') !== 'true') sb.post({ type: 'refreshUsage', account: acct });
         break;
       case 'notice':
-        sb.post({ type: 'notice', command: t.dataset.command ?? '' });
+        sb.post({
+          type: 'notice',
+          command: t.dataset.command ?? '',
+          ...(t.dataset.session ? { session: t.dataset.session } : {}),
+        });
         break;
       case 'filter':
         ui.filter = (t.dataset.filter as Filter | undefined) ?? 'all';

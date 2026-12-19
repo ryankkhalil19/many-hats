@@ -40,3 +40,37 @@ export function failureText(verb: string, failed: readonly Failure[]): string {
   if (failed.length > 3) lines.push(`and ${failed.length - 3} more`);
   return `Couldn't ${verb} ${sessionsText(failed.length)}. ${lines.join('; ')}`;
 }
+
+/** "1 conversation" or "2 conversations". */
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * What removing an account does, for the dialog that asks first.
+ * @param dir its folder, for people
+ */
+export function removalDetail(
+  name: string,
+  dir: string,
+  impact: { conversations: number; windows: number; busy: number },
+): string {
+  const { conversations, windows, busy } = impact;
+  const one = (n: number, singular: string, plural: string): string => (n === 1 ? singular : plural);
+  return [
+    `This signs it out on this Mac and moves ${dir} to the Trash.`,
+    'Conversations, settings and CLAUDE.md live in ~/.claude and stay.',
+    conversations
+      ? `${count(conversations, 'conversation')} ${one(conversations, 'belongs', 'belong')} to it. ${one(conversations, 'It’ll', 'They’ll')} stop reopening on ${name} and start on the window’s account for new tabs.`
+      : '',
+    windows
+      ? `New tabs in ${count(windows, 'window')} start on it. They’ll start on the default account instead.`
+      : '',
+    busy
+      ? `${count(busy, 'Claude process', 'Claude processes')} ${one(busy, 'runs', 'run')} on it right now, in this or another window. Close ${one(busy, 'that tab', 'those tabs')} first or ${one(busy, 'it stops', 'they stop')} working.`
+      : '',
+    'If it’s signed out or its usage looks old, Sign In Again or Refresh Usage fixes that and keeps all of this.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

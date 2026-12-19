@@ -3,6 +3,7 @@ import type * as vscode from 'vscode';
 import type { AccountsService } from '../services/accounts';
 import type { HealthCheck } from '../services/health';
 import type { PickService } from '../services/pick';
+import type { Refusals } from '../services/refusals';
 import type { Scanner } from '../services/scanner';
 import type { SessionService } from '../services/sessions';
 import type { UsageRefresher } from '../services/usageRefresh';
@@ -37,6 +38,8 @@ export interface App {
   claudeBinary: () => string | undefined;
   /** The current self-checks (without repairing). */
   health: () => HealthCheck[];
+  /** Sessions Claude Code refuses to continue where they are, as the sidebar last found them. */
+  refusals: Refusals;
   /** Ask the sidebar and status bar to update. */
   refresh: () => void;
   /** Show the sidebar. */

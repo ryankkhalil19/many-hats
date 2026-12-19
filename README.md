@@ -59,18 +59,18 @@ The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The Command Palette, under "Many Hats":
 
-| Command                                              | What it does                                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Choose Account for New Claude Code Tabs              | Picks the account new tabs in this window start on. The status bar opens it too.     |
-| Open Claude Code Tab on Account…                     | A new tab on any account, leaving the account for new tabs as it is.                 |
-| Move Claude Code Tab to Account…                     | The tab's session belongs to that account from now on.                               |
-| Copy Claude Code Tab to Account…                     | A copy of the tab's conversation, as a new session on that account.                  |
-| Add Account… / Sign In to Account… / Remove Account… | Manages your accounts.                                                               |
-| Show Claude Code Tabs by Account                     | Which open tab runs on which account.                                                |
-| Refresh Sessions and Usage                           | Rescans this window's tabs and refreshes every account's usage. The sidebar's ↻ too. |
-| Check and Repair Setup                               | Runs the self-checks and fixes what's safe to fix.                                   |
-| Collect Diagnostics                                  | Copies a report for a bug report. It contains no emails, tokens or account names.    |
-| Remove All Accounts and Data…                        | Signs out and removes every extra account, before you uninstall.                     |
+| Command                                              | What it does                                                                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Choose Account for New Claude Code Tabs              | Picks the account new tabs in this window start on. The status bar opens it too.                |
+| Open Claude Code Tab on Account…                     | A new tab on any account, leaving the account for new tabs as it is.                            |
+| Move Claude Code Tab to Account…                     | The tab's session belongs to that account from now on (see the FAQ for moves to another login). |
+| Copy Claude Code Tab to Account…                     | A copy of the tab's conversation, as a new session on that account.                             |
+| Add Account… / Sign In to Account… / Remove Account… | Manages your accounts.                                                                          |
+| Show Claude Code Tabs by Account                     | Which open tab runs on which account.                                                           |
+| Refresh Sessions and Usage                           | Rescans this window's tabs and refreshes every account's usage. The sidebar's ↻ too.            |
+| Check and Repair Setup                               | Runs the self-checks and fixes what's safe to fix.                                              |
+| Collect Diagnostics                                  | Copies a report for a bug report. It contains no emails, tokens or account names.               |
+| Remove All Accounts and Data…                        | Signs out and removes every extra account, before you uninstall.                                |
 
 ## Privacy and security
 
@@ -117,6 +117,20 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Claude Code makes the copy, with its own `--fork-session`. No prompt is sent and nothing is spent.
 - Files the original saved, such as long tool outputs, stay in the original's folders, and the copy reads them from there. Keep the original while the copy needs them.
 - A copy starts with its own empty scratchpad, no background tasks or scheduled jobs, and can't rewind code changes made before it was copied.
+
+**Why does moving a session sometimes make a copy?**
+
+- Claude Code ties a conversation to the login it began on, and can refuse to continue it on another one ("can't continue on your current sign-in"). It turns that check on and off by itself, so a session moved by changing only its account could stop working at any time.
+- So a move to an account with another login is made the way Claude Code allows it: Claude Code copies the session to that account under the same name, and the original's conversation goes to the Trash. A move back to the login it began on stays a plain move.
+- Close the session's tab first: an open session isn't moved this way. Close it, then move it from the Many Hats sidebar, or copy it instead and keep the original.
+- The copy has a new session ID, so a Remote Control link to it needs setting up again. As with any copy, it starts from the last compaction: earlier messages are in the original, in the Trash. Long tool outputs stay in the original's folder, where the copy reads them.
+- Nothing is moved unless the copy belongs to the account's login, has every reply the original has since its last compaction, and the original didn't change while it was copied.
+
+**Claude Code says a session "can't continue on your current sign-in". What now?**
+
+- Claude Code can refuse to continue a session on an account other than the one it began on. Signing in again on the account it's on now doesn't help.
+- Many Hats shows a notice for that session, naming the account it began on. **Move Back** puts it back there, where it continues.
+- To keep working on the account it's on now instead, use "Continue in a copy" in its tab, or Copy to account, then archive or delete the original. Sessions moved with this version or later move as copies and aren't refused.
 
 **Why only macOS?**
 

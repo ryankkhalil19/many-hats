@@ -3,11 +3,11 @@ import type { App } from '../app';
 import { guard } from '../guard';
 import { addAccount, refreshAllUsage, removeAccount, removeEverything, signInPicker } from './accounts';
 import { collectDiagnostics, repair, showClaudeCode } from './support';
-import { choose, copyTab, moveTab, openTabOn, showTabs } from './tabs';
+import { choose, copyTab, moveBack, moveTab, openTabOn, showTabs } from './tabs';
 
-/** Every command in package.json, each inside the error boundary. */
+/** Every command in package.json, and those only the UI runs, each inside the error boundary. */
 export function registerCommands(app: App): vscode.Disposable[] {
-  const reg = (id: string, fn: () => unknown): vscode.Disposable =>
+  const reg = (id: string, fn: (...args: unknown[]) => unknown): vscode.Disposable =>
     vscode.commands.registerCommand(id, guard(app.log, id, fn));
   return [
     reg('manyHats.choose', () => choose(app)),
@@ -27,5 +27,6 @@ export function registerCommands(app: App): vscode.Disposable[] {
     reg('manyHats.collectDiagnostics', () => collectDiagnostics(app)),
     reg('manyHats.removeEverything', () => removeEverything(app)),
     reg('manyHats.showClaudeCode', () => showClaudeCode()),
+    reg('manyHats.moveBack', (id) => moveBack(app, typeof id === 'string' ? id : undefined)),
   ];
 }

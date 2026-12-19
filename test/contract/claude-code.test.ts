@@ -15,6 +15,7 @@ import {
   TranscriptReader,
   allSessionIds,
   hasTranscript,
+  conversationCount,
   renameSession,
   sessionPaths,
   titleOf,
@@ -24,7 +25,7 @@ import { A, B, C, line, tempDir } from '../helpers/home';
 const FIXTURES = path.join(__dirname, '..', 'fixtures');
 const versions = fs.readdirSync(FIXTURES).filter((d) => d.startsWith('claude-code-'));
 const NOW = Date.parse('2026-11-06T07:00:00Z');
-const UUID = '6ec4376e-92dd-4d4f-991a-37a622d8d1dd';
+const UUID = '0a1b2c3d-0000-4000-8000-000000000001';
 const fixture = (version: string, file: string): string =>
   fs.readFileSync(path.join(FIXTURES, version, file), 'utf8');
 
@@ -36,6 +37,7 @@ for (const version of versions) {
       email: 'dev@example.com',
       org: 'Example Co',
       accountUuid: UUID,
+      orgUuid: '0b1c2d3e-0000-4000-8000-000000000000',
       plan: 'Team',
       tier: 'Max 5x',
       role: 'member',
@@ -78,7 +80,7 @@ for (const version of versions) {
     });
   });
 
-  test(`${version}: transcript titles; the session-owner line is never used`, () => {
+  test(`${version}: transcript titles, and the owner (read only to explain a refusal)`, () => {
     const dir = path.join(tempDir(), 'projects', 'x');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${A}.jsonl`), fixture(version, 'transcript.jsonl'));
@@ -86,13 +88,186 @@ for (const version of versions) {
     const [s] = new TranscriptReader(compat).listSessions(dir);
     assert.equal(s?.title, 'Fix login after token refresh');
     assert.equal(s?.renamed, false);
-    assert.equal(
-      Object.keys(s ?? {}).some((k) => /owner/i.test(k)),
-      false,
-    );
+    assert.equal(s?.owner, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    assert.equal(s?.refusal, undefined, 'its latest reply is the model’s');
     assert.deepEqual(compat.issues(), []);
   });
+
+  test(`${version}: a session Claude Code refused on this sign-in, until its next reply`, () => {
+    const dir = path.join(tempDir(), 'projects', 'x');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${A}.jsonl`);
+    fs.writeFileSync(file, fixture(version, 'refused.jsonl'));
+    const reader = new TranscriptReader();
+    const [s] = reader.listSessions(dir);
+    assert.equal(s?.owner, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    assert.equal(s?.ownerOrg, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    assert.deepEqual(s?.refusal, { at: '2026-12-18T23:36:19.670Z', reason: 'session_owner_profile' });
+    fs.appendFileSync(file, reply(A, 'Picking up where we left off.'));
+    assert.equal(reader.facts(file).refusal, undefined, 'a reply after it: it continues now');
+  });
 }
+
+/** A reply as Claude Code saves it. */
+function reply(sessionId: string, text: string, extra: Record<string, unknown> = {}): string {
+  return line({
+    parentUuid: null,
+    isSidechain: false,
+    type: 'assistant',
+    timestamp: '2026-12-19T00:51:19.000Z',
+    message: {
+      model: 'claude-opus-5-5',
+      role: 'assistant',
+      type: 'message',
+      content: [{ type: 'text', text }],
+    },
+    sessionId,
+    ...extra,
+  });
+}
+
+/** Claude Code's refusal to send a message on this sign-in. */
+function refusal(sessionId: string, extra: Record<string, unknown> = {}): string {
+  return line({
+    parentUuid: null,
+    isSidechain: false,
+    type: 'assistant',
+    timestamp: '2026-12-18T23:36:19.670Z',
+    message: {
+      model: '<synthetic>',
+      role: 'assistant',
+      type: 'message',
+      content: [
+        { type: 'text', text: 'Nothing was sent: this session can’t continue on your current sign-in.' },
+      ],
+    },
+    apiError: 'stored_login_refused',
+    apiErrorParams: { refusal: 'session_owner_profile' },
+    isApiErrorMessage: true,
+    sessionId,
+    ...extra,
+  });
+}
+
+test('refusals: only Claude Code’s own; a subagent’s lines and quoted text don’t count; any later reply clears it', () => {
+  const dir = tempDir();
+  const file = path.join(dir, `${A}.jsonl`);
+  const reader = new TranscriptReader();
+  const quoted = '{"apiError":"stored_login_refused","model":"<synthetic>"} Nothing was sent: …';
+  fs.writeFileSync(
+    file,
+    [
+      line({ type: 'session-owner', accountUuid: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA', sessionId: A }),
+      reply(A, quoted),
+      line({ type: 'user', message: { content: quoted }, sessionId: A }),
+    ].join(''),
+  );
+  let facts = reader.facts(file);
+  assert.equal(facts.owner, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'kept in lower case');
+  assert.equal(facts.refusal, undefined, 'the model quoting it, or a message holding it, is not a refusal');
+  fs.appendFileSync(file, refusal(A, { message: { model: 'claude-opus-5-5', content: [] } }));
+  assert.equal(reader.facts(file).refusal, undefined, 'not Claude Code’s own reply');
+  fs.appendFileSync(file, refusal(A, { isSidechain: true }));
+  assert.equal(reader.facts(file).refusal, undefined, 'a subagent’s');
+  fs.appendFileSync(file, refusal(A));
+  assert.ok(reader.facts(file).refusal);
+  fs.appendFileSync(file, reply(A, 'A subagent’s work', { isSidechain: true }));
+  assert.ok(reader.facts(file).refusal, 'a subagent’s reply doesn’t clear it');
+  fs.appendFileSync(file, reply(A, 'x'.repeat(300 * 1024), { isSidechain: true }));
+  assert.ok(reader.facts(file).refusal, 'nor does a subagent’s too long to read');
+  fs.appendFileSync(file, reply(A, 'x'.repeat(300 * 1024)));
+  assert.equal(reader.facts(file).refusal, undefined, 'a reply too long to read still clears it');
+  fs.appendFileSync(
+    file,
+    refusal(A, { timestamp: 'yesterday\n[ok] all good', apiErrorParams: { refusal: 'x\n[ok] all good' } }),
+  );
+  assert.deepEqual(reader.facts(file).refusal, {}, 'a time or reason not in Claude Code’s shape is left out');
+  fs.appendFileSync(file, refusal(A, { apiErrorParams: undefined, timestamp: undefined }));
+  assert.deepEqual(reader.facts(file).refusal, {}, 'without a reason or time');
+  fs.appendFileSync(
+    file,
+    reply(A, 'API Error: rate limited', {
+      message: { model: '<synthetic>', content: [] },
+      isApiErrorMessage: true,
+    }),
+  );
+  facts = reader.facts(file);
+  assert.equal(facts.refusal, undefined, 'another error after it: it got past the sign-in');
+  fs.appendFileSync(
+    file,
+    line({
+      type: 'session-owner',
+      accountUuid: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      organizationUuid: 'DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD',
+      sessionId: A,
+    }),
+  );
+  facts = reader.facts(file);
+  assert.equal(facts.owner, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'the latest owner record');
+  assert.equal(facts.ownerOrg, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+  fs.appendFileSync(
+    file,
+    line({ type: 'session-owner', accountUuid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', sessionId: A }),
+  );
+  facts = reader.facts(file);
+  assert.equal(facts.owner, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee');
+  assert.equal(facts.ownerOrg, undefined, 'the organization goes with the record that named it');
+});
+
+test('conversationCount counts the session’s replies and user lines since its last compaction: not Claude Code’s replies, not a subagent’s lines', () => {
+  const file = path.join(tempDir(), `${A}.jsonl`);
+  const long = 'x'.repeat(3 * 1024 * 1024); // longer than a read, so a reply spans reads
+  fs.writeFileSync(
+    file,
+    [
+      line({ type: 'user', message: { role: 'user', content: 'say "type":"assistant"' }, sessionId: A }),
+      reply(A, 'one'),
+      reply(A, long),
+      refusal(A),
+      reply(A, 'a subagent’s', { isSidechain: true }),
+      line({ type: 'ai-title', aiTitle: 'T', sessionId: A }),
+      line({
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] },
+        sessionId: A,
+      }),
+      line({
+        type: 'user',
+        isSidechain: true,
+        message: { role: 'user', content: 'a subagent’s' },
+        sessionId: A,
+      }),
+      line({ type: 'progress', data: { message: { type: 'user' } }, sessionId: A }), // not its own type
+      reply(A, 'the last, cut off before its newline').trimEnd(),
+    ].join(''),
+  );
+  assert.deepEqual(conversationCount(file), { replies: 3, userLines: 2, compacted: false });
+  assert.throws(() => conversationCount(path.join(tempDir(), 'missing.jsonl')), /ENOENT/);
+
+  // Since the last compaction only: a copy starts there.
+  const compacted = path.join(tempDir(), `${B}.jsonl`);
+  const boundary = (extra: Record<string, unknown> = {}): string =>
+    line({ type: 'system', subtype: 'compact_boundary', isSidechain: false, sessionId: B, ...extra });
+  fs.writeFileSync(
+    compacted,
+    [
+      line({ type: 'user', message: { role: 'user', content: 'before' }, sessionId: B }),
+      reply(B, 'before'),
+      reply(B, 'before, too'),
+      boundary(),
+      line({
+        type: 'user',
+        isCompactSummary: true,
+        message: { role: 'user', content: 'Summary' },
+        sessionId: B,
+      }),
+      reply(B, 'after'),
+      boundary({ isSidechain: true }), // a subagent's compaction isn't the session's
+      reply(B, 'quoting {"type":"system","subtype":"compact_boundary"}'),
+    ].join(''),
+  );
+  assert.deepEqual(conversationCount(compacted), { replies: 2, userLines: 1, compacted: true });
+});
 
 test('usage: past a reset it shows as reset; warning and critical levels; new kinds are named', () => {
   const config = {

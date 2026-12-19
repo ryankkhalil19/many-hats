@@ -134,7 +134,7 @@ test('a login token in the environment can’t override the account: it’s remo
     CLAUDE_CODE_OAUTH_SCOPES: 'user:inference',
     CLAUDE_CODE_ACCOUNT_UUID: '99999999-9999-4999-8999-999999999999',
     CLAUDE_CODE_USER_EMAIL: 'admin@example.com',
-    CLAUDE_CODE_ORGANIZATION_UUID: '0809a7f2-270a-409b-81ea-5ca4281088b4',
+    CLAUDE_CODE_ORGANIZATION_UUID: '0c0c0c0c-0000-4000-8000-000000000000',
     CLAUDE_CODE_SUBSCRIPTION_TYPE: 'team',
     CLAUDE_CODE_RATE_LIMIT_TIER: 'default_claude_max_5x',
   };
