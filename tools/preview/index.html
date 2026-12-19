@@ -168,6 +168,12 @@
         );
       }
       // A fake extension: answers the webview like the real one does, with made-up data.
+      // As claude/fork.ts: a copy drops the " (fork)" Claude adds to a fork's name.
+      const withoutFork = (name) => {
+        let t = name.trimEnd();
+        while (t.endsWith('(fork)')) t = t.slice(0, -'(fork)'.length).trimEnd();
+        return t.trim() || name;
+      };
       const now = Date.now();
       const min = 60e3,
         hr = 3600e3,
@@ -338,7 +344,7 @@
                   state.sessions.unshift({
                     ...t,
                     id: crypto.randomUUID(),
-                    title: `${t.title} (copy)`,
+                    title: `${withoutFork(t.title)} (copy)`,
                     account: m.account,
                     running: null,
                     movingTo: null,
@@ -396,7 +402,7 @@
               // Like the real extension once it's named: a new session on that account, opened there.
               state.sessions.unshift({
                 id: crypto.randomUUID(),
-                title: `${s.title} (copy)`,
+                title: `${withoutFork(s.title)} (copy)`,
                 updatedAt: Date.now(),
                 account: m.account,
                 running: { status: 'idle', here: true },

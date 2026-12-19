@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
-import { checkCopy, copyName, defaultCopyName, forkArgs, MAX_COPY_NAME } from '../../src/claude/fork';
+import {
+  checkCopy,
+  copyName,
+  defaultCopyName,
+  forkArgs,
+  MAX_COPY_NAME,
+  withoutFork,
+} from '../../src/claude/fork';
 import { A, B, line, tempDir } from '../helpers/home';
 
 const COPY = '44444444-4444-4444-8444-444444444444';
@@ -32,6 +39,25 @@ test('fork: the name a copy is offered always ends in (copy), however long the o
   assert.equal(copyName(long), long, 'and /rename takes it as it is');
   const spaced = defaultCopyName(`${'w '.repeat(60)}`);
   assert.ok(!spaced.includes('  '), 'no double space before the suffix');
+});
+
+test('fork: a copy drops the " (fork)" Claude adds to a fork’s name, however many, and only at the end', () => {
+  assert.equal(withoutFork('Fix the bug (fork)'), 'Fix the bug');
+  assert.equal(withoutFork('Fix the bug (fork) (fork)'), 'Fix the bug');
+  assert.equal(withoutFork('Fix the bug (fork)\n '), 'Fix the bug');
+  assert.equal(withoutFork('(fork) handling in the CLI'), '(fork) handling in the CLI');
+  assert.equal(withoutFork('Spoon or fork'), 'Spoon or fork');
+  assert.equal(withoutFork('(fork)'), '(fork)', 'a name that is only "(fork)" is kept');
+  const t0 = Date.now();
+  withoutFork(`${'(fork)'.repeat(20_000)}x${' '.repeat(50_000)}y`);
+  assert.ok(Date.now() - t0 < 200, 'fast on any name');
+  assert.equal(defaultCopyName('Fix the bug (fork) (fork)'), 'Fix the bug (copy)');
+  const long = `${'t'.repeat(MAX_COPY_NAME)} (fork)`;
+  assert.equal(
+    defaultCopyName(long),
+    `${'t'.repeat(MAX_COPY_NAME - 7)} (copy)`,
+    'dropped before it’s shortened',
+  );
 });
 
 test('fork: Claude Code resumes the original’s transcript into the new ID, named, with hooks and MCP servers off', () => {

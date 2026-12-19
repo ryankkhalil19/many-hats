@@ -695,6 +695,23 @@ test('move as a copy: copied to the account under its own name, then the origina
   assert.match(w.log.lines.join('\n'), new RegExp(`session ${A} moved to work as the copy ${COPY}`));
 });
 
+test('move as a copy: a session named as a fork is copied without the " (fork)" Claude added to it', async () => {
+  const w = world();
+  owned(w, A, 'Fix the bug (fork) (fork)');
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+
+  const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.equal(out.name, 'Fix the bug');
+  assert.equal(w.copyRuns[0]?.args[1], '/rename Fix the bug');
+
+  const v = world();
+  const long = `${'🎬'.repeat(57)} (fork)`;
+  owned(v, A, long);
+  v.copies.fork = fakeFork(v.claude, WORK_LOGIN);
+  const moved = await v.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.equal(moved.name, '🎬'.repeat(57), 'from the whole name, not the shortened one the sidebar shows');
+});
+
 test('move as a copy: never while open; the copy is thrown away if the original is opened meanwhile or the copy lacks replies; a Trash that fails keeps both', async () => {
   const w = world();
   const original = owned(w, A, 'Work');

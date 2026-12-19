@@ -4,6 +4,12 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-19
+
+### Changed
+
+- **A copy no longer carries "(fork)" in its name.** Claude Code and the Claude app add " (fork)" to a forked session's name, and moving or copying such a session kept it, sometimes twice ("… (fork) (fork)"). Moves and copies now drop a trailing "(fork)": a move names the copy as the original without it, and a copy is offered "… (copy)" without it.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
@@ -112,7 +118,8 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.1...v1.4.0
 [1.2.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.0.3...v1.2.0

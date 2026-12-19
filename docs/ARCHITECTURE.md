@@ -190,7 +190,7 @@ Claude Code saves the login a session began on in its transcript, as a `session-
 - **To the login it belongs to, or with no owner record yet:** the assignment changes (`moved`), and the session starts there from its next start. Move Back is always this kind.
 - **To another login:** Claude Code copies it there, and the copy belongs to that login (`SessionService.replaceSession`, using [Copying a session](#copying-a-session)):
   1. Refused while the session is open, since its tab would go on writing to the original: in this window, or in any account's records of open sessions (one whose sessions folder isn't linked has its own). Refused too when any running process's record can't be read, or `Compat` has paused `liveSessions`: whether it's open can't be told then.
-  2. Claude Code makes the copy on the account, named as the original is, without "(copy)".
+  2. Claude Code makes the copy on the account, named as the original is, without "(copy)". A trailing " (fork)", which Claude Code and the Claude app add to a fork's name, is dropped too (`withoutFork` in `claude/fork.ts`), so a session forked before isn't moved as a fork.
   3. The copy is thrown away, and nothing changes, unless all of these hold, in this order:
      - the original is still closed, and its size and modification time are what they were before the copy, so no tab anywhere wrote to it meanwhile;
      - it has a compaction if the original has one, and at least as many of the model's replies and user lines since the last compaction (`conversationCount`). A copy starts at that compaction and may have more, since a compaction keeps recent messages. Forks of 12 real transcripts (branched, compacted and plain) all held this;
@@ -245,7 +245,7 @@ The UI's own choices are kept in the webview's saved state, per window: collapse
 
 - **Only what's on screen.** A session the filter or the search hides is unchecked, so an action never reaches one the user can't see.
 - **One session is not a bulk action.** It's turned into that session's own message (`singleOf`), so a lone copy is still named and opened.
-- **One answer for all of them.** `services/bulk.ts` does each session in turn, and a failure doesn't stop the rest. `ui/commands/bulk.ts` asks once before deleting, or before opening more than 5 tabs, and reports once. A delete keeps sessions that are open, as a single delete would. Copies are named after their originals ("… (copy)") and aren't opened, and the progress notification can stop them between copies.
+- **One answer for all of them.** `services/bulk.ts` does each session in turn, and a failure doesn't stop the rest. `ui/commands/bulk.ts` asks once before deleting, or before opening more than 5 tabs, and reports once. A delete keeps sessions that are open, as a single delete would. Copies are named after their originals ("… (copy)", without a trailing "(fork)") and aren't opened, and the progress notification can stop them between copies.
 
 **Tests:** the pure parts (`view.ts`, `menuItems.ts`, `checks.ts`, `renames.ts`, `format.ts`) have unit tests. `test/webview/` drives the whole sidebar in headless Chrome against `tools/preview`, whose stand-in extension answers like the real one. Both of the races above have a test that reproduces them on demand.
 

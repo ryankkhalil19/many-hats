@@ -29,9 +29,26 @@ export function copyName(name: string): string {
   return clip(name.replace(/\s+/g, ' ').trim(), MAX_COPY_NAME).trimEnd();
 }
 
-/** The name a copy is offered: the original's, shortened if need be so " (copy)" always fits. */
+/** What Claude Code and the Claude app add to a fork's name, after a space. */
+const FORK_SUFFIX = '(fork)';
+
+/**
+ * A name without the " (fork)" Claude adds to a forked session, however many times, so a copy of a
+ * fork isn't named as one. A name that is only "(fork)" is kept, since nothing would be left of it.
+ */
+export function withoutFork(name: string): string {
+  let t = name.trimEnd();
+  while (t.endsWith(FORK_SUFFIX)) t = t.slice(0, -FORK_SUFFIX.length).trimEnd();
+  return t.trim() || name;
+}
+
+/**
+ * The name a copy is offered: the original's without " (fork)", shortened if need be so " (copy)"
+ * always fits.
+ */
 export function defaultCopyName(title: string): string {
-  return `${clip(copyName(title), MAX_COPY_NAME - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
+  const base = copyName(withoutFork(title));
+  return `${clip(base, MAX_COPY_NAME - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
 }
 
 /**

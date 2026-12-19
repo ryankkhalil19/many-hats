@@ -12,14 +12,14 @@ import type { AccountStore } from '../state/accounts';
 import type { NextTab } from '../state/nextTab';
 import { cliEnv, QUIET_ENV } from '../claude/cli';
 import type { Compat } from '../claude/compat';
-import { checkCopy, copyName, forkArgs } from '../claude/fork';
+import { checkCopy, copyName, forkArgs, withoutFork } from '../claude/fork';
 import { isAlive, readLiveSession, readLiveSessions, type LiveSession } from '../claude/liveSessions';
 import { liveSessionsDir, projectDir } from '../claude/paths';
 import {
   conversationCount,
+  fullTitleOf,
   renameSession,
   sessionPaths,
-  titleOf,
   TranscriptReader,
   type ConversationCount,
 } from '../claude/transcripts';
@@ -327,9 +327,9 @@ export class SessionService {
   /**
    * Move a session to an account whose login it doesn't belong to (moveKind in
    * services/refusals.ts): Claude Code copies it there under the original's name, without
-   * "(copy)" (copySession). Once the copy is checked to have every reply the original has since its
-   * last compaction (where a copy starts), the original's conversation goes to the Trash, so the
-   * session isn't listed twice. Its other files stay: the copy still points at the large tool
+   * "(copy)" or a trailing "(fork)" (copySession). Once the copy is checked to have every reply
+   * the original has since its last compaction (where a copy starts), the original's
+   * conversation goes to the Trash, so the session isn't listed twice. Its other files stay: the copy still points at the large tool
    * outputs in the original's folder, and an original put back from the Trash is whole again.
    * Refused while the original is open, since its tab would go on writing to it; if it's opened
    * while the copy is made, the copy is thrown away instead.
@@ -344,7 +344,7 @@ export class SessionService {
     let name: string;
     let before: fs.Stats;
     try {
-      name = titleOf(new TranscriptReader().facts(original));
+      name = withoutFork(fullTitleOf(new TranscriptReader().facts(original)));
       before = fs.lstatSync(original);
     } catch {
       throw new UserError('That session’s conversation isn’t saved, so there’s nothing to move.');

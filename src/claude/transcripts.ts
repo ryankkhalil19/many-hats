@@ -293,10 +293,14 @@ function refusalIn(line: string): Refusal | undefined {
 
 /** The title Claude Code shows: a rename, else its own title, else the last prompt. */
 export function titleOf(f: TranscriptFacts): string {
-  const raw = f.customTitle ?? f.aiTitle ?? f.summary ?? f.lastPrompt?.split('\n')[0] ?? '';
-  const t = raw.replace(/\s+/g, ' ').trim();
-  if (!t) return 'Untitled';
+  const t = fullTitleOf(f);
   return t.length > MAX_TITLE ? `${t.slice(0, MAX_TITLE - 3)}…` : t;
+}
+
+/** titleOf, not shortened: what a copy is named after. */
+export function fullTitleOf(f: TranscriptFacts): string {
+  const raw = f.customTitle ?? f.aiTitle ?? f.summary ?? f.lastPrompt?.split('\n')[0] ?? '';
+  return raw.replace(/\s+/g, ' ').trim() || 'Untitled';
 }
 
 /** What a transcript holds of its conversation since its last compaction, for checking a copy. */

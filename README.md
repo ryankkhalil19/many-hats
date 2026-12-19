@@ -121,7 +121,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 **Why does moving a session sometimes make a copy?**
 
 - Claude Code ties a conversation to the login it began on, and can refuse to continue it on another one ("can't continue on your current sign-in"). It turns that check on and off by itself, so a session moved by changing only its account could stop working at any time.
-- So a move to an account with another login is made the way Claude Code allows it: Claude Code copies the session to that account under the same name, and the original's conversation goes to the Trash. A move back to the login it began on stays a plain move.
+- So a move to an account with another login is made the way Claude Code allows it: Claude Code copies the session to that account under the same name (without a " (fork)" Claude added to it), and the original's conversation goes to the Trash. A move back to the login it began on stays a plain move.
 - Close the session's tab first: an open session isn't moved this way. Close it, then move it from the Many Hats sidebar, or copy it instead and keep the original.
 - The copy has a new session ID, so a Remote Control link to it needs setting up again. As with any copy, it starts from the last compaction: earlier messages are in the original, in the Trash. Long tool outputs stay in the original's folder, where the copy reads them.
 - Nothing is moved unless the copy belongs to the account's login, has every reply the original has since its last compaction, and the original didn't change while it was copied.
