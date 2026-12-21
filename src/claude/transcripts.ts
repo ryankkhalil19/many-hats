@@ -366,6 +366,40 @@ function eachLine(file: string, fn: (line: string) => void): void {
   }
 }
 
+/**
+ * The owner its latest owner record names (TranscriptFacts.owner and ownerOrg), read from only the
+ * last few MiB: Claude Code writes one each time it saves the session, so it's near the end.
+ * @returns undefined when there's no owner record there (TranscriptReader.facts reads all of it)
+ */
+export function ownerNearEnd(
+  file: string,
+  bytes = 4 << 20,
+): { owner: string; ownerOrg?: string } | undefined {
+  const fd = fs.openSync(file, 'r');
+  let text: string;
+  try {
+    const size = fs.fstatSync(fd).size;
+    const at = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - at);
+    const got = fs.readSync(fd, buf, 0, buf.length, at);
+    text = buf.toString('utf8', 0, got);
+    // The first line read may have begun before: only whole lines count.
+    if (at > 0) text = text.slice(text.indexOf('\n') + 1);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i] ?? '';
+    if (line.length > MAX_FACT_LINE || !line.includes('session-owner')) continue;
+    const o = record(line);
+    if (o?.type !== 'session-owner' || typeof o.accountUuid !== 'string' || !o.accountUuid.trim()) continue;
+    const org = typeof o.organizationUuid === 'string' ? o.organizationUuid.trim().toLowerCase() : '';
+    return { owner: o.accountUuid.trim().toLowerCase(), ...(org ? { ownerOrg: org } : {}) };
+  }
+  return undefined;
+}
+
 /** How a transcript is made up, without its messages: for a bug report. */
 export interface TranscriptShape {
   /** Its first few records' types; a system record's as system/<subtype>. */

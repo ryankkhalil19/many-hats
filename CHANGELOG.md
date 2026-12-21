@@ -4,6 +4,12 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-21
+
+### Added
+
+- **Scripts can follow a session through its moves.** A move to another login gives the session a new ID, and a script that kept the old one, such as a rotator's list of sessions, lost track of it when the move was made in the sidebar. Many Hats now records each such move in `~/.many-hats/moved.jsonl` once the original is in the Trash. `many-hats resolve <session id>...` prints, for each ID, its current ID, the account whose login owns it, whether it exists, and whether a move of it is unfinished.
+
 ## [1.6.0] - 2026-12-21
 
 ### Added
@@ -131,7 +137,9 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.1...v1.6.0
 [1.4.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.1...v1.4.0
 [1.2.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.2.0...v1.2.1

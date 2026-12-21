@@ -12,6 +12,7 @@
  *                              (src/cli, services/cliInstall.ts)
  *   moves/<copy id>.json       a move as a copy in progress (state/moves.ts)
  *   failed-copies/<copy id>/   a copy Claude Code made for the wrong login, kept for a report
+ *   moved.jsonl, moved.1.jsonl each move as a copy, from the original's ID to the copy's (state/moved.ts)
  *   logs/launcher.log          the launcher's decisions, one line per Claude start
  *   logs/cli.log               what the command line did
  *   backups/                   file versions a sync had to set aside
@@ -41,6 +42,7 @@ export interface Layout {
   cliScript: string;
   movesDir: string;
   failedCopiesDir: string;
+  movedLog: string;
   logsDir: string;
   launcherLog: string;
   cliLog: string;
@@ -65,6 +67,7 @@ export function layoutFor(home: string): Layout {
     cliScript: path.join(root, 'bin', 'many-hats-cli.js'),
     movesDir: path.join(root, 'moves'),
     failedCopiesDir: path.join(root, 'failed-copies'),
+    movedLog: path.join(root, 'moved.jsonl'),
     logsDir: path.join(root, 'logs'),
     launcherLog: path.join(root, 'logs', 'launcher.log'),
     cliLog: path.join(root, 'logs', 'cli.log'),

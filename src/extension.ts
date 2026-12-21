@@ -37,6 +37,7 @@ import { AccountStore } from './state/accounts';
 import { Archive } from './state/archive';
 import { Assignments } from './state/assignments';
 import { ensureLayout, layoutFor, wrapperPlan, type Layout } from './state/layout';
+import { MovedLog } from './state/moved';
 import { MoveJournal } from './state/moves';
 import { NextTab } from './state/nextTab';
 import { Picks } from './state/picks';
@@ -148,6 +149,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     archive,
     moves,
     failedCopiesDir: layout.failedCopiesDir,
+    moved: new MovedLog(layout.movedLog),
     nextTab,
     scanner,
     platform,

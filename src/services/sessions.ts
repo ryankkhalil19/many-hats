@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import type { Archive } from '../state/archive';
 import type { Assignments } from '../state/assignments';
 import type { AccountStore } from '../state/accounts';
+import type { MovedLog } from '../state/moved';
 import type { MoveJournal, MoveRecord } from '../state/moves';
 import type { NextTab } from '../state/nextTab';
 import { cliEnv, QUIET_ENV } from '../claude/cli';
@@ -165,6 +166,8 @@ export interface SessionDeps {
    * bug report (the newest few). Undefined: it's thrown away like any failed copy.
    */
   failedCopiesDir?: string;
+  /** Where each move as a copy is recorded once its original is in the Trash, for scripts. */
+  moved?: MovedLog;
 }
 
 /** How many copies made for the wrong login are kept (SessionDeps.failedCopiesDir). */
@@ -575,15 +578,28 @@ export class SessionService {
       moves.finish(copy.id);
       return { ...copy, compacted: had.compacted, kept: errorText(e) };
     }
-    this.finishRecords(id, copy.id, account);
-    moves.finish(copy.id);
+    // Not recorded for scripts (a full disk): its record stays, and recovery records it later.
+    if (this.finishRecords(id, copy.id, account)) moves.finish(copy.id);
     log.info(`session ${id} moved to ${account} as the copy ${copy.id}; its conversation went to the Trash`);
     return { ...copy, compacted: had.compacted };
   }
 
-  /** Once the original is in the Trash: the copy takes its place in the archive, and it's forgotten. */
-  private finishRecords(id: string, copyId: string, account: string): void {
-    const { archive, assignments, log } = this.deps;
+  /**
+   * Once the original is in the Trash: the move is recorded for scripts (MovedLog), the copy takes
+   * the original's place in the archive, and the original is forgotten.
+   * @returns whether the move was recorded for scripts
+   */
+  private finishRecords(id: string, copyId: string, account: string): boolean {
+    const { archive, assignments, moved, log } = this.deps;
+    let recorded = true;
+    try {
+      moved?.add({ from: id, to: copyId, account, at: this.now() });
+    } catch (e) {
+      recorded = false;
+      log.warn(
+        `session ${id} moved to ${account} as ${copyId}, but that couldn’t be recorded for scripts yet: ${errorText(e)}`,
+      );
+    }
     try {
       if (archive.has(id)) archive.set(copyId, true);
       archive.set(id, false);
@@ -591,6 +607,7 @@ export class SessionService {
     } catch (e) {
       log.warn(`session ${id} moved to ${account}, but its records weren’t all updated: ${errorText(e)}`);
     }
+    return recorded;
   }
 
   /**
@@ -782,10 +799,19 @@ export class SessionService {
         outcome = 'undone';
         text = `undid the move of session ${r.original} to ${r.account} that stopped partway: its copy ${r.copy} went to the Trash`;
       }
-    } else if (r.made) {
-      this.finishRecords(r.original, r.copy, r.account);
+      // Stopped once recorded, and the original put back from the Trash since: it stands again.
+      this.cancelRecorded(r);
+    } else if (
+      r.made &&
+      this.copyDirs(r.folder, configDir).some((d) => present(path.join(d, `${r.copy}.jsonl`)))
+    ) {
+      if (!this.finishRecords(r.original, r.copy, r.account))
+        throw new Error('the move couldn’t be recorded for scripts');
       outcome = 'finished';
       text = `finished the move of session ${r.original} to ${r.account} as ${r.copy}, which stopped after its original went to the Trash`;
+    } else if (r.made) {
+      outcome = 'left';
+      text = `the move of session ${r.original} to ${r.account} stopped partway, and both it and its copy ${r.copy} are gone: left as it is`;
     } else {
       outcome = 'left';
       text = `the move of session ${r.original} to ${r.account} stopped before its copy ${r.copy} was made, and the original is gone: left as it is`;
@@ -793,6 +819,14 @@ export class SessionService {
     moves.finish(r.copy);
     log.warn(text);
     return { ...out, outcome, text };
+  }
+
+  /** A move recorded for scripts (MovedLog) that recovery found undone: its original stands again. */
+  private cancelRecorded(r: MoveRecord): void {
+    const { moved } = this.deps;
+    if (!moved) return;
+    if (moved.read().get(r.original.toLowerCase())?.to !== r.copy.toLowerCase()) return;
+    moved.add({ from: r.original, to: r.original, account: r.account, at: this.now() });
   }
 
   /**

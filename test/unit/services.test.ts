@@ -6,7 +6,7 @@ import { Compat } from '../../src/claude/compat';
 import { cliEnv, cliEnvArgs, findClaudeBinary, LOGIN_OVERRIDE_VARS } from '../../src/claude/cli';
 import { copyName } from '../../src/claude/fork';
 import { folderOfSession, projectDir } from '../../src/claude/paths';
-import { TranscriptReader, transcriptShape } from '../../src/claude/transcripts';
+import { ownerNearEnd, TranscriptReader, transcriptShape } from '../../src/claude/transcripts';
 import { AccountsService } from '../../src/services/accounts';
 import {
   archiveMany,
@@ -24,6 +24,7 @@ import { runCommand } from '../../src/cli/commands';
 import { UsageRefresher } from '../../src/services/usageRefresh';
 import { Archive } from '../../src/state/archive';
 import { Assignments } from '../../src/state/assignments';
+import { MovedLog } from '../../src/state/moved';
 import { MoveJournal, type MoveRecord } from '../../src/state/moves';
 import { NextTab } from '../../src/state/nextTab';
 import { Picks } from '../../src/state/picks';
@@ -90,12 +91,14 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean; keepFailedCo
   }[] = [];
   const copies = { fork: fakeFork(h.claude), ids: [COPY, COPY2] };
   const moves = new MoveJournal(h.layout.movesDir);
+  const moved = new MovedLog(h.layout.movedLog);
   const clock = { now: Date.UTC(2026, 11, 19, 12) };
   const sessions = new SessionService({
     store: h.store,
     assignments,
     archive,
     moves,
+    moved,
     nextTab,
     scanner,
     platform,
@@ -167,6 +170,7 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean; keepFailedCo
     trash,
     sessions,
     moves,
+    moved,
     clock,
     accounts,
     runs,
@@ -700,6 +704,11 @@ test('move as a copy: copied to the account under its own name, then the origina
   assert.equal(w.copyRuns[0]?.args[1], `/rename ${copyName(long)}`, 'its own name, without "(copy)"');
   assert.equal(w.copyRuns[0]?.env?.CLAUDE_CONFIG_DIR, w.store.dir('work'), 'made on the account');
   assert.deepEqual(w.trash.trashed, [original], 'only its conversation');
+  assert.deepEqual(
+    [...w.moved.read().values()],
+    [{ from: A, to: COPY, account: 'work', at: w.clock.now }],
+    'recorded for scripts that keep its ID',
+  );
   assert.ok(fs.existsSync(path.join(dir, A, 'tool-results', 'big.txt')), 'the copy still points at it');
   assert.ok(fs.existsSync(path.join(w.claude, 'file-history', A)), 'the copy may rewind with it');
   assert.ok(fs.existsSync(path.join(dir, `${COPY}.jsonl`)));
@@ -812,6 +821,7 @@ test('move as a copy: never while open; the copy is thrown away if the original 
   const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
   assert.equal(out.kept, 'the Trash is full');
   assert.ok(fs.existsSync(original), 'still there, and the outcome says so');
+  assert.equal(w.moved.read().size, 0, 'no move undone, or that left both, is recorded');
   assert.equal(w.assignments.accountOf(out.id), 'work');
   await assert.rejects(w.sessions.replaceSession(B, 'work', '/code/app', WORK), /isn’t saved/);
 });
@@ -1367,6 +1377,7 @@ test('move as a copy: a copy Claude Code made for the wrong login is kept for a 
   assert.equal(w.assignments.get(COPY), undefined);
   assert.deepEqual(w.moves.list(), []);
   assert.deepEqual(w.trash.trashed, []);
+  assert.equal(w.moved.read().size, 0, 'a kept copy isn’t a move');
   const said = w.log.lines.join('\n');
   assert.match(
     said,
@@ -1464,6 +1475,33 @@ test('transcriptShape: the whole of a large transcript, read in pieces, without 
     owners: [OTHER_LOGIN, WORK_LOGIN],
     bridges: 1,
   });
+});
+
+test('ownerNearEnd: the latest owner from the end of a transcript, whole lines only; none there leaves it to a full read', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 't.jsonl');
+  const owner = (uuid: string, org?: string): string =>
+    JSON.stringify({ type: 'session-owner', accountUuid: uuid, ...(org ? { organizationUuid: org } : {}) });
+  fs.writeFileSync(
+    file,
+    [
+      owner(OTHER_LOGIN, ORG),
+      JSON.stringify({ type: 'user', message: { content: 'session-owner '.repeat(10) } }),
+      owner(WORK_LOGIN.toUpperCase(), ORG.toUpperCase()),
+      JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(5000) } }),
+      '',
+    ].join('\n'),
+  );
+  assert.deepEqual(ownerNearEnd(file), { owner: WORK_LOGIN, ownerOrg: ORG });
+  assert.equal(
+    ownerNearEnd(file, 4000),
+    undefined,
+    'not in the last 4,000 bytes, a part of a line not counted',
+  );
+  const facts = new TranscriptReader().facts(file);
+  assert.deepEqual({ owner: facts.owner, ownerOrg: facts.ownerOrg }, { owner: WORK_LOGIN, ownerOrg: ORG });
+  fs.appendFileSync(file, `${owner(OTHER_LOGIN)}\n`);
+  assert.deepEqual(ownerNearEnd(file), { owner: OTHER_LOGIN }, 'one with no organization');
 });
 
 test('shownAccount: an account by its email, and by its name too when another has that email', () => {
@@ -1742,6 +1780,67 @@ test('move as a copy: refused while another process moves it, even one that star
   );
 });
 
+test('recover moves and the record for scripts: a move recorded then undone points back to its original; one whose copy is gone too isn’t recorded; one that couldn’t be recorded stays until it is', async () => {
+  const w = world();
+  const dir = projectDir(w.claude, '/code/app');
+  const made = (id: string): { size: number; mtimeMs: number } => {
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), 'copy\n');
+    const st = fs.statSync(path.join(dir, `${id}.jsonl`));
+    return { size: st.size, mtimeMs: st.mtimeMs };
+  };
+  const record = (original: string, copy: string, more: Partial<MoveRecord> = {}): void =>
+    w.moves.start({
+      original,
+      copy,
+      account: 'work',
+      folder: '/code/app',
+      configDir: null,
+      pid: 999,
+      startedAt: w.clock.now - RECOVER_AFTER_MS,
+      ...more,
+    });
+  // Killed after its line was written; the original was put back from the Trash since.
+  owned(w, A, 'Put back');
+  record(A, E, { made: made(E) });
+  w.moved.add({ from: A, to: E, account: 'work', at: 1 });
+  // Killed after the Trash, and its copy is gone as well: nothing went anywhere to record.
+  record(B, F, { made: { size: 5, mtimeMs: 1 } });
+  const done = await w.sessions.recoverMoves();
+  assert.deepEqual(
+    done.map((d) => [d.original, d.outcome]),
+    [
+      [A, 'undone'],
+      [B, 'left'],
+    ],
+  );
+  assert.match(done[1]?.text ?? '', /both it and its copy .* are gone: left as it is/);
+  assert.deepEqual(
+    [...w.moved.read().values()].map((m) => [m.from, m.to]),
+    [[A, A]],
+    'A stands again, and B isn’t recorded',
+  );
+
+  // A move whose line couldn't be written keeps its record, so it's recorded later.
+  const v = world();
+  signInWork(v);
+  owned(v, C, 'Full disk');
+  v.copies.fork = fakeFork(v.claude, WORK_LOGIN);
+  fs.mkdirSync(v.layout.movedLog, { recursive: true }); // can't be appended to
+  const out = await v.sessions.replaceSession(C, 'work', '/code/app', WORK);
+  assert.equal(out.id, COPY);
+  const [left] = v.moves.list();
+  assert.equal(left?.copy, COPY, 'its record stays');
+  assert.match(v.log.lines.join('\n'), /couldn’t be recorded for scripts yet/);
+  fs.rmdirSync(v.layout.movedLog);
+  if (left) v.moves.start({ ...left, pid: 999 }); // its window closed since
+  assert.deepEqual(
+    (await v.sessions.recoverMoves()).map((d) => d.outcome),
+    ['finished'],
+  );
+  assert.equal(v.moved.read().get(C)?.to, COPY);
+  assert.deepEqual(v.moves.list(), []);
+});
+
 test('recover moves: one stopped before the original went to the Trash is undone, unless its copy was used; one stopped after is finished; running or recent ones wait', async () => {
   const w = world();
   const dir = projectDir(w.claude, '/code/app');
@@ -1795,6 +1894,11 @@ test('recover moves: one stopped before the original went to the Trash is undone
   assert.match(done, new RegExp(`${F} has been used since: both stay`));
   assert.ok(fs.existsSync(path.join(dir, `${F}.jsonl`)));
   assert.match(done, new RegExp(`finished the move of session ${C} to work as ${COPY3}`));
+  assert.deepEqual(
+    [...w.moved.read().values()].map((m) => [m.from, m.to]),
+    [[C, COPY3]],
+    'only the finished one is recorded',
+  );
   assert.equal(w.archive.has(COPY3), true);
   assert.equal(w.archive.has(C), false);
   assert.equal(w.assignments.get(C), undefined);
@@ -1930,6 +2034,8 @@ test('command line: move does what the sidebar does and says so in one line of J
       assignments: w.assignments,
       sessions: w.sessions,
       transcripts: new TranscriptReader(),
+      moves: w.moves,
+      moved: w.moved,
       log: w.log,
       version: '9.9.9',
     });
@@ -2012,12 +2118,14 @@ test('command line: move does what the sidebar does and says so in one line of J
     startedAt: w.clock.now,
     made: { size: 1, mtimeMs: 1 },
   });
+  fs.copyFileSync(killed, path.join(path.dirname(killed), `${COPY2}.jsonl`)); // its copy, made
   fs.rmSync(killed);
   w.assignments.set(K2, 'default', 'observed');
   assert.deepEqual(await cli('move', K2, 'work', '/code/app'), {
     code: 0,
     out: { ok: true, kind: 'copied', oldId: K2, newId: COPY2, recovered: true },
   });
+  assert.equal(w.moved.read().get(K2)?.to, COPY2, 'recorded for scripts once finished');
   assert.equal(w.assignments.get(K2), undefined);
   await refused(['move', K2, 'work', '/code/app'], /isn’t saved/);
 
@@ -2049,4 +2157,115 @@ test('command line: move does what the sidebar does and says so in one line of J
   fs.mkdirSync(path.join(projects, '-elsewhere'));
   fs.copyFileSync(open, path.join(projects, '-elsewhere', `${C}.jsonl`));
   await refused(['owner', C], /more than one project folder: give its folder/);
+});
+
+test('command line: resolve follows each session through its moves to where it is now: whose it is, whether it exists, whether a move of it is unfinished', async () => {
+  const w = world();
+  signInWork(w);
+  const cli = (...argv: string[]) =>
+    runCommand(argv, {
+      store: w.store,
+      assignments: w.assignments,
+      sessions: w.sessions,
+      transcripts: new TranscriptReader(),
+      moves: w.moves,
+      moved: w.moved,
+      log: w.log,
+      version: '9.9.9',
+    });
+  owned(w, A, 'Moved');
+  owned(w, B, 'Never moved');
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  // Moved twice, the second time to a copy since deleted; and two that point at each other.
+  w.moved.add({ from: COPY, to: E, account: 'default', at: 2 });
+  w.moved.add({ from: F, to: COPY3, account: 'work', at: 3 });
+  w.moved.add({ from: COPY3, to: F, account: 'work', at: 4 });
+  // A move of C going on now.
+  w.moves.start({
+    original: C,
+    copy: COPY2,
+    account: 'work',
+    folder: '/code/app',
+    configDir: null,
+    pid: 4242,
+    startedAt: w.clock.now,
+  });
+  const NEVER = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+  const r = await cli('resolve', A.toUpperCase(), B, COPY, NEVER, F, C, COPY2);
+  assert.deepEqual(r, {
+    code: 0,
+    out: {
+      ok: true,
+      ids: {
+        [A]: { current: E, account: null, exists: false, pending: false },
+        [B]: { current: B, account: null, exists: true, pending: false },
+        [COPY]: { current: E, account: null, exists: false, pending: false },
+        [NEVER]: { current: NEVER, account: null, exists: false, pending: false },
+        [F]: { current: COPY3, account: null, exists: false, pending: false },
+        [C]: { current: C, account: null, exists: false, pending: true },
+        [COPY2]: { current: COPY2, account: null, exists: false, pending: true },
+      },
+    },
+  });
+  // Before the second move: the copy, on the login that owns it.
+  fs.writeFileSync(w.layout.movedLog, fs.readFileSync(w.layout.movedLog, 'utf8').split('\n')[0] + '\n');
+  assert.deepEqual((await cli('resolve', A)).out, {
+    ok: true,
+    ids: { [A]: { current: COPY, account: 'work', exists: true, pending: false } },
+  });
+
+  // The end of its chain being moved now: pending too.
+  w.moves.start({
+    original: COPY,
+    copy: D,
+    account: 'default',
+    folder: '/code/app',
+    configDir: null,
+    pid: 4243,
+    startedAt: w.clock.now,
+  });
+  assert.equal(((await cli('resolve', A)).out.ids as Record<string, { pending: boolean }>)[A]?.pending, true);
+
+  // Reached through a symlinked project folder as well: one transcript, the same answer.
+  fs.symlinkSync(projectDir(w.claude, '/code/app'), path.join(w.claude, 'projects', '-elsewhere'));
+  assert.deepEqual(((await cli('resolve', B)).out.ids as Record<string, unknown>)[B], {
+    current: B,
+    account: null,
+    exists: true,
+    pending: false,
+  });
+
+  assert.equal((await cli('resolve')).code, 2);
+  assert.equal((await cli('resolve', 'not-an-id')).code, 2);
+  // What can't be read fails it, rather than answer "not there" or "no owner".
+  const projects = path.join(w.claude, 'projects');
+  fs.chmodSync(projects, 0o000);
+  try {
+    const r2 = await cli('resolve', B);
+    assert.equal(r2.code, 1);
+    assert.match(
+      String(r2.out.reason),
+      /Whether session .* is saved can’t be told: .*projects couldn’t be read/,
+    );
+  } finally {
+    fs.chmodSync(projects, 0o755);
+  }
+  const bFile = path.join(projectDir(w.claude, '/code/app'), `${B}.jsonl`);
+  fs.chmodSync(bFile, 0o000);
+  try {
+    const r3 = await cli('resolve', B);
+    assert.equal(r3.code, 1);
+    assert.match(String(r3.out.reason), /conversation couldn’t be read/);
+  } finally {
+    fs.chmodSync(bFile, 0o600);
+  }
+  fs.chmodSync(w.layout.movedLog, 0o000);
+  try {
+    const failed = await cli('resolve', A);
+    assert.equal(failed.code, 1);
+    assert.match(String(failed.out.reason), /^The record of moved sessions couldn’t be read \(.*EACCES/);
+  } finally {
+    fs.chmodSync(w.layout.movedLog, 0o600);
+  }
 });

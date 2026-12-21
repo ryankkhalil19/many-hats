@@ -18,6 +18,7 @@ import { AccountStore } from '../state/accounts';
 import { Archive } from '../state/archive';
 import { Assignments } from '../state/assignments';
 import { ensureLayout, layoutFor } from '../state/layout';
+import { MovedLog } from '../state/moved';
 import { MoveJournal } from '../state/moves';
 import { runCommand, type CliResult } from './commands';
 import { fileLogger } from './log';
@@ -70,13 +71,16 @@ async function main(argv: readonly string[]): Promise<CliResult> {
     const override = process.env.MANY_HATS_CLAUDE;
     const claudeBinary = (): string | undefined =>
       override || findClaudeBinary(home, newestClaudeExtension(home));
+    const moves = new MoveJournal(layout.movesDir);
+    const moved = new MovedLog(layout.movedLog);
     const sessions = new SessionService({
       ...noWindow(),
       store,
       assignments,
       archive: new Archive(layout.archiveDir),
-      moves: new MoveJournal(layout.movesDir),
+      moves,
       failedCopiesDir: layout.failedCopiesDir,
+      moved,
       platform: platformFor(process.platform, run),
       // MANY_HATS_TRASH exists for tests: a stand-in for macOS' trash command.
       trash: process.env.MANY_HATS_TRASH ? commandTrash(run, process.env.MANY_HATS_TRASH) : commandTrash(run),
@@ -92,6 +96,8 @@ async function main(argv: readonly string[]): Promise<CliResult> {
       assignments,
       sessions,
       transcripts: new TranscriptReader(compat),
+      moves,
+      moved,
       log,
       version,
       signal: controller.signal,

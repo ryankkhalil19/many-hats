@@ -80,7 +80,9 @@ Many Hats installs a command line at `~/.many-hats/bin/many-hats`, for scripts t
 ~/.many-hats/bin/many-hats move <session id> <account> <folder>
 ```
 
-It prints one line of JSON. Exit status 0 means it was moved: `{"ok":true,"kind":"moved"|"copied","oldId":"…","newId":"…"}`. A session moved to another login is copied, so it has a new ID. Anything else exits non-zero with `{"ok":false,"reason":"…"}`, and nothing changed. That covers a session that's open, an account that isn't signed in, and a move stopped with SIGTERM. `owner <session id> [folder]` and `refused <session id> [folder]` only read. Its log is `~/.many-hats/logs/cli.log`.
+It prints one line of JSON. Exit status 0 means it was moved: `{"ok":true,"kind":"moved"|"copied","oldId":"…","newId":"…"}`. A session moved to another login is copied, so it has a new ID. Anything else exits non-zero with `{"ok":false,"reason":"…"}`, and nothing changed. That covers a session that's open, an account that isn't signed in, and a move stopped with SIGTERM. `owner <session id> [folder]` and `refused <session id> [folder]` only read.
+
+A script that keeps session IDs can follow them through moves made anywhere, the sidebar included, with `resolve <session id>...`. For each ID it prints the session's current ID, the account whose login owns it, whether it exists, and whether a move of it is unfinished. Its log is `~/.many-hats/logs/cli.log`.
 
 ## Privacy and security
 

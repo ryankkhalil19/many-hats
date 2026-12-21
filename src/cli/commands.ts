@@ -18,6 +18,14 @@
  *   many-hats refused <session id> [folder]
  *       Whether the session's latest reply is Claude Code refusing it on the login it ran on.
  *       Reads only.
+ *   many-hats resolve <session id>...
+ *       Where each session is now, for a script that keeps session IDs: a move to another login
+ *       gives a session a new ID, and the sidebar doesn't tell scripts. For each ID, its current
+ *       ID (following moves recorded in moved.jsonl, state/moved.ts; itself if it never moved),
+ *       the account whose login owns that one (as owner's "owner"), whether its transcript is in
+ *       a project folder, and whether a move of it is unfinished (a record in moves/, so it may
+ *       be finished or undone yet). Reads only. Fails when the record of moves, a project folder or a transcript can't be
+ *       read, rather than answer "not there" or "no owner".
  *   many-hats version
  *
  * Exit status: 0 when the result says ok; 1 when refused or failed (nothing changed); 2 for a
@@ -26,7 +34,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { projectDir } from '../claude/paths';
-import type { TranscriptReader } from '../claude/transcripts';
+import { ownerNearEnd, type TranscriptReader } from '../claude/transcripts';
 import { errorText, UserError } from '../core/errors';
 import { isAccountName, isSessionId } from '../core/ids';
 import { lstatOrUndefined, readDirOrEmpty } from '../infra/fsx';
@@ -35,12 +43,18 @@ import { loginsOf, moveKind, ownerAccount } from '../services/refusals';
 import type { SessionService } from '../services/sessions';
 import type { AccountStore } from '../state/accounts';
 import type { Assignments } from '../state/assignments';
+import type { MovedLog } from '../state/moved';
+import type { MoveJournal } from '../state/moves';
 
 export interface CliDeps {
   store: AccountStore;
   assignments: Assignments;
   sessions: SessionService;
   transcripts: TranscriptReader;
+  /** Moves in progress. */
+  moves: MoveJournal;
+  /** Moves done. */
+  moved: MovedLog;
   log: Logger;
   version: string;
   /** Aborted when the command is asked to stop (SIGTERM). */
@@ -56,6 +70,7 @@ export const USAGE = [
   'many-hats move <session id> <account> <folder>',
   'many-hats owner <session id> [folder]',
   'many-hats refused <session id> [folder]',
+  'many-hats resolve <session id>...',
   'many-hats version',
 ];
 
@@ -77,6 +92,10 @@ export async function runCommand(argv: readonly string[], deps: CliDeps): Promis
       case 'refused': {
         const [id, folder] = exactly(args, 1, 2);
         return ok(refused(deps, sessionId(id), folder === undefined ? undefined : absolute(folder)));
+      }
+      case 'resolve': {
+        if (!args.length) throw new UsageError('Give at least one session ID.');
+        return ok(resolve(deps, args.map(sessionId)));
       }
       case 'version':
       case '--version':
@@ -210,4 +229,94 @@ function refused(deps: CliDeps, id: string, folder: string | undefined): Record<
     reason: facts.refusal?.reason ?? null,
     at: facts.refusal?.at ?? null,
   };
+}
+
+/**
+ * Where each session is now (`many-hats resolve`). Anything that can't be read fails the command
+ * rather than answer "not there" or "no owner": a script would act on that.
+ */
+function resolve(deps: CliDeps, ids: readonly string[]): Record<string, unknown> {
+  // Moves in progress first: a move finishing meanwhile has written its line before its record goes.
+  const unfinished = deps.moves.list();
+  let moved;
+  try {
+    moved = deps.moved.read();
+  } catch (e) {
+    throw new UserError(`The record of moved sessions couldn’t be read (${errorText(e)}).`);
+  }
+  const logins = loginsOf(deps.store);
+  const out: Record<string, unknown> = {};
+  for (const asked of ids) {
+    const chain = new Set([asked]);
+    let current = asked;
+    for (let m = moved.get(current); m && !chain.has(m.to); m = moved.get(current)) {
+      current = m.to;
+      chain.add(current);
+    }
+    const file = newestTranscript(deps, current);
+    let account: string | null = null;
+    if (file) {
+      let owner;
+      try {
+        owner = ownerNearEnd(file) ?? deps.transcripts.facts(file);
+      } catch (e) {
+        throw new UserError(`Session ${current}’s conversation couldn’t be read (${errorText(e)}).`);
+      }
+      if (owner.owner) account = ownerAccount(logins, owner.owner, owner.ownerOrg) ?? null;
+    }
+    out[asked] = {
+      current,
+      account,
+      exists: file !== undefined,
+      pending: unfinished.some((r) => chain.has(r.original.toLowerCase()) || chain.has(r.copy.toLowerCase())),
+    };
+  }
+  return { ids: out };
+}
+
+/** Whether an error says only that a path isn't there. */
+const absent = (e: unknown): boolean =>
+  ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+/**
+ * A session's transcript in any project folder, ~/.claude's or an account's own (one not linked to
+ * it): the most recently written, if it's in more than one.
+ * @throws UserError when a folder can't be read, so whether it's there can't be told
+ */
+function newestTranscript(deps: CliDeps, id: string): string | undefined {
+  const { store } = deps;
+  const name = `${id}.jsonl`;
+  let best: { file: string; at: number } | undefined;
+  const seen = new Set<string>();
+  const unreadable = (what: string, e: unknown): UserError =>
+    new UserError(
+      `Whether session ${id} is saved can’t be told: ${what} couldn’t be read (${errorText(e)}).`,
+    );
+  for (const config of [store.defaultDir, ...store.list().map((n) => store.configDirOf(n))]) {
+    if (config === undefined) continue;
+    const projects = path.join(config, 'projects');
+    let dirs: string[];
+    try {
+      dirs = fs.readdirSync(projects);
+    } catch (e) {
+      if (absent(e)) continue;
+      throw unreadable(projects, e);
+    }
+    for (const dir of dirs) {
+      const file = path.join(projects, dir, name);
+      let real: string;
+      let at: number;
+      try {
+        real = fs.realpathSync(file);
+        at = fs.statSync(real).mtimeMs;
+      } catch (e) {
+        if (absent(e)) continue;
+        throw unreadable(path.join(projects, dir), e);
+      }
+      if (seen.has(real)) continue;
+      seen.add(real);
+      if (!best || at > best.at) best = { file, at };
+    }
+  }
+  return best?.file;
 }

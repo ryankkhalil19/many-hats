@@ -10,8 +10,9 @@ import { commandTrash } from '../../src/cli/trash';
 import { compareVersions } from '../../src/core/versions';
 import { cliShim, installCli } from '../../src/services/cliInstall';
 import { layoutFor } from '../../src/state/layout';
+import { MovedLog } from '../../src/state/moved';
 import { MoveJournal } from '../../src/state/moves';
-import { A, B, fakeHome, line, tempDir } from '../helpers/home';
+import { A, B, C, D, fakeHome, line, tempDir } from '../helpers/home';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -154,6 +155,62 @@ test('claude for the command line: the newest Claude Code extension in any edito
   assert.equal(newestClaudeExtension(home), newest);
 });
 
+test('moved log: one line per move, read by the ID it moved from; once full it starts again and keeps the lines before; one process renames it at a time', () => {
+  const dir = tempDir();
+  const log = new MovedLog(path.join(dir, 'moved.jsonl'), 200);
+  const older = path.join(dir, 'moved.1.jsonl');
+  const lock = path.join(dir, 'moved.lock');
+  const E = 'eeeeeeee-0000-4000-8000-00000000000e';
+  assert.deepEqual(log.read(), new Map(), 'nothing recorded yet');
+  log.add({ from: A.toUpperCase(), to: B, account: 'work', at: 1 });
+  fs.appendFileSync(log.file, 'not json\n{"from":"x"}\n');
+  assert.deepEqual(
+    [...log.read()],
+    [[A, { from: A, to: B, account: 'work', at: 1 }]],
+    'anything else skipped',
+  );
+  assert.equal(fs.statSync(log.file).mode & 0o777, 0o600);
+  log.add({ from: A, to: C, account: 'default', at: 2 });
+  assert.equal(log.read().get(A)?.to, C, 'the latest of one ID');
+
+  // Past 200 bytes: renamed before the next line, and both are read.
+  log.add({ from: B, to: D, account: 'work', at: 3 });
+  assert.ok(fs.existsSync(older));
+  assert.equal(fs.readFileSync(log.file, 'utf8').split('\n').length, 2, 'one line in the new file');
+  assert.deepEqual([...log.read().keys()].sort(), [A, B].sort());
+
+  // Another process holds the lock: no rename, and the line still goes in.
+  log.add({ from: C, to: D, account: 'work', at: 4 });
+  const kept = fs.readFileSync(older, 'utf8');
+  fs.writeFileSync(lock, '');
+  log.add({ from: D, to: E, account: 'work', at: 5 });
+  assert.equal(fs.readFileSync(older, 'utf8'), kept, 'the lines before are still kept');
+  assert.equal(log.read().get(D)?.to, E);
+  assert.ok(fs.existsSync(lock), 'not ours to remove');
+  // One left by a process that died holding it is cleared, and a later line renames the file.
+  fs.utimesSync(lock, 0, 0);
+  log.add({ from: E, to: A, account: 'work', at: 6 });
+  assert.equal(fs.existsSync(lock), false);
+  log.add({ from: B, to: C, account: 'work', at: 7 });
+  assert.notEqual(fs.readFileSync(older, 'utf8'), kept, 'renamed again');
+  assert.equal(log.read().get(B)?.to, C);
+
+  // A line cut short (a full disk) doesn't swallow the next one.
+  fs.appendFileSync(log.file, '{"from":"' + A);
+  log.add({ from: C, to: A, account: 'work', at: 8 });
+  assert.equal(log.read().get(C)?.to, A);
+  // A move undone after its line was written points back to itself, and that's the one that counts.
+  log.add({ from: C, to: C, account: 'work', at: 9 });
+  assert.equal(log.read().get(C)?.to, C);
+
+  fs.chmodSync(log.file, 0o000);
+  try {
+    assert.throws(() => log.read(), /EACCES/, 'a record that can’t be read isn’t an empty one');
+  } finally {
+    fs.chmodSync(log.file, 0o600);
+  }
+});
+
 test('moves journal: one record per move, read back as written; anything else is skipped', () => {
   const dir = tempDir();
   const moves = new MoveJournal(dir);
@@ -294,4 +351,8 @@ test('command line: runs outside an editor, prints one line of JSON, and a SIGTE
     'the copy’s account was let go',
   );
   assert.match(fs.readFileSync(h.layout.cliLog, 'utf8'), /SIGTERM: stopping/);
+  assert.deepEqual(run('resolve', A), {
+    status: 0,
+    out: { ok: true, ids: { [A]: { current: A, account: null, exists: true, pending: false } } },
+  });
 });
