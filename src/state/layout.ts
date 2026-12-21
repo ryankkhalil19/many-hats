@@ -8,7 +8,12 @@
  *   next/<extension host pid>  a one-shot account for the next tab one window opens (state/nextTab.ts)
  *   archive/<session id>       sessions archived in the sidebar (state/archive.ts)
  *   bin/launcher               Claude Code's process wrapper (src/launcher/launcher.sh)
+ *   bin/many-hats              the command line for scripts, and bin/many-hats-cli.js, what it runs
+ *                              (src/cli, services/cliInstall.ts)
+ *   moves/<copy id>.json       a move as a copy in progress (state/moves.ts)
+ *   failed-copies/<copy id>/   a copy Claude Code made for the wrong login, kept for a report
  *   logs/launcher.log          the launcher's decisions, one line per Claude start
+ *   logs/cli.log               what the command line did
  *   backups/                   file versions a sync had to set aside
  *   locks/usage-<name>         a window refreshing an account's usage (services/usageRefresh.ts)
  *   VERSION                    the layout's version, for future migrations
@@ -32,8 +37,13 @@ export interface Layout {
   archiveDir: string;
   binDir: string;
   launcher: string;
+  cli: string;
+  cliScript: string;
+  movesDir: string;
+  failedCopiesDir: string;
   logsDir: string;
   launcherLog: string;
+  cliLog: string;
   backupsDir: string;
   locksDir: string;
   versionFile: string;
@@ -51,8 +61,13 @@ export function layoutFor(home: string): Layout {
     archiveDir: path.join(root, 'archive'),
     binDir: path.join(root, 'bin'),
     launcher: path.join(root, 'bin', 'launcher'),
+    cli: path.join(root, 'bin', 'many-hats'),
+    cliScript: path.join(root, 'bin', 'many-hats-cli.js'),
+    movesDir: path.join(root, 'moves'),
+    failedCopiesDir: path.join(root, 'failed-copies'),
     logsDir: path.join(root, 'logs'),
     launcherLog: path.join(root, 'logs', 'launcher.log'),
+    cliLog: path.join(root, 'logs', 'cli.log'),
     backupsDir: path.join(root, 'backups'),
     locksDir: path.join(root, 'locks'),
     versionFile: path.join(root, 'VERSION'),

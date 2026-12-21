@@ -5,6 +5,7 @@
   "exclude": [
     "src/ui/**",
     "src/extension.ts",
+    "src/cli/main.ts",
     "src/webview/main.ts",
     "src/webview/menu.ts",
     "src/webview/sidebar.ts",

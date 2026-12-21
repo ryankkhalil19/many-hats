@@ -12,6 +12,8 @@
  * user asking.
  */
 import type { Refusal as SavedRefusal } from '../claude/transcripts';
+import { DEFAULT_ACCOUNT } from '../core/ids';
+import type { AccountStore } from '../state/accounts';
 
 export interface Refusal {
   id: string;
@@ -41,6 +43,27 @@ export interface Login {
   account: string;
   accountUuid: string;
   orgUuid?: string | undefined;
+}
+
+/** The logins of the accounts here: those signed in. */
+export function loginsOf(store: Pick<AccountStore, 'list' | 'profile'>): Login[] {
+  const logins: Login[] = [];
+  for (const name of [undefined, ...store.list()]) {
+    const p = store.profile(name);
+    if (p.accountUuid)
+      logins.push({ account: name ?? DEFAULT_ACCOUNT, accountUuid: p.accountUuid, orgUuid: p.orgUuid });
+  }
+  return logins;
+}
+
+/** An account as people know it: its login's email once signed in, else its name. */
+export function shownAccount(store: Pick<AccountStore, 'profile' | 'list'>, account: string): string {
+  const emailOf = (a: string): string | undefined =>
+    store.profile(a === DEFAULT_ACCOUNT ? undefined : a).email;
+  const email = emailOf(account);
+  if (!email) return account;
+  const shared = [DEFAULT_ACCOUNT, ...store.list()].some((a) => a !== account && emailOf(a) === email);
+  return shared ? `${email} (${account})` : email;
 }
 
 /**

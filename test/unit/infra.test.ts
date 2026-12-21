@@ -129,3 +129,55 @@ test('run: output on success, an error with a timeout', async () => {
   await assert.rejects(run('/bin/sleep', ['5'], { timeoutMs: 100 }));
   await assert.rejects(run('/definitely/not/here', []));
 });
+
+test('run: stopped, it fails only once the program has exited; one that ignores SIGTERM is killed after the grace', async () => {
+  const dir = tempDir();
+  const ready = path.join(dir, 'ready');
+  const wrote = path.join(dir, 'wrote');
+  const until = async (p: string): Promise<void> => {
+    for (let i = 0; i < 400 && !fs.existsSync(p); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(fs.existsSync(p), p);
+  };
+  // Writes a file as it stops, a moment after SIGTERM. Nothing else holds its output.
+  const slow = `trap 'kill $! 2>/dev/null; sleep 0.3; touch "${wrote}"; exit 143' TERM; touch "${ready}"; sleep 30 >/dev/null 2>&1 & wait`;
+  const stop = new AbortController();
+  const going = run('/bin/sh', ['-c', slow], { signal: stop.signal, graceMs: 5000 });
+  await until(ready);
+  const at = Date.now();
+  stop.abort();
+  await assert.rejects(going, (e: Error) => e.name === 'AbortError');
+  assert.ok(fs.existsSync(wrote), 'what it wrote while stopping was done before the run failed');
+  assert.ok(Date.now() - at < 4000, 'it was waited for, not killed after the grace');
+
+  // A timeout stops it the same way, and fails even when the program exits cleanly on SIGTERM.
+  for (const f of [ready, wrote]) fs.rmSync(f);
+  await assert.rejects(run('/bin/sh', ['-c', slow], { timeoutMs: 1000, graceMs: 5000 }), (e: Error) => {
+    assert.equal((e as { killed?: unknown }).killed, true);
+    return true;
+  });
+  assert.ok(fs.existsSync(wrote));
+  fs.rmSync(ready);
+  const clean = `trap 'kill $! 2>/dev/null; exit 0' TERM; touch "${ready}"; printf partial; sleep 30 >/dev/null 2>&1 & wait`;
+  await assert.rejects(run('/bin/sh', ['-c', clean], { timeoutMs: 1000 }), /took longer than 1000 ms/);
+
+  const stubborn = async (script: string): Promise<number> => {
+    if (fs.existsSync(ready)) fs.rmSync(ready);
+    const stopping = new AbortController();
+    const going = run('/bin/sh', ['-c', `touch "${ready}"; ${script}`], {
+      signal: stopping.signal,
+      graceMs: 300,
+    });
+    await until(ready);
+    const from = Date.now();
+    stopping.abort();
+    await assert.rejects(going, (e: Error) => e.name === 'AbortError');
+    return Date.now() - from;
+  };
+  assert.ok((await stubborn("trap '' TERM; exec sleep 30")) < 5000, 'killed after the grace');
+  // What it started holds its output open after it's gone: not waited for.
+  assert.ok((await stubborn("trap 'exit 143' TERM; sleep 7 & wait")) < 5000, 'not waited for');
+  await assert.rejects(
+    run('/bin/echo', ['hi'], { signal: AbortSignal.abort() }),
+    (e: Error) => e.name === 'AbortError',
+  );
+});

@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import test from 'node:test';
 import { DarwinPlatform, keychainService, parseProcessEnv } from '../../src/platform/darwin';
 import { platformFor } from '../../src/platform';
-import type { Runner } from '../../src/infra/exec';
+import { run, type Runner } from '../../src/infra/exec';
 
 test('parseProcessEnv: the variables that decide an account, never a token’s value', () => {
   const cmd =
@@ -116,11 +116,28 @@ test('DarwinPlatform: this window’s claude processes, each environment read on
   assert.deepEqual(calls.at(-1), ['security', 'delete-generic-password', '-s', keychainService('/acc/work')]);
 });
 
+test('when a process started: the same text from any process that asks, nothing for one that isn’t running', async () => {
+  const real = new DarwinPlatform(run);
+  const mine = await real.processStart(process.pid);
+  assert.match(mine ?? '', /^\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}$/);
+  assert.equal(await real.processStart(process.pid), mine);
+  assert.equal(await real.processStart(99_999_999), undefined);
+  const calls: [string, readonly string[], NodeJS.ProcessEnv | undefined][] = [];
+  const fake = new DarwinPlatform(
+    (file, args, o) => (calls.push([file, args, o?.env]), Promise.resolve(' \n')),
+  );
+  assert.equal(await fake.processStart(5), undefined);
+  assert.deepEqual(calls, [
+    ['/bin/ps', ['-o', 'lstart=', '-p', '5'], { PATH: '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC' }],
+  ]);
+});
+
 test('an unsupported platform lists nothing and changes nothing', async () => {
   const p = platformFor('linux', () => Promise.reject(new Error('must not run')));
   assert.equal(p.supported, false);
   assert.deepEqual(await p.claudeChildren(1), []);
   assert.equal(await p.processEnv(1), undefined);
+  assert.equal(await p.processStart(1), undefined);
   assert.equal(await p.processesUsing('/x'), 0);
   await p.deleteStoredLogin('/x');
   p.forgetEnv(1);

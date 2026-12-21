@@ -6,17 +6,11 @@
 import type { App } from './app';
 import { projectDir } from '../claude/paths';
 import { DEFAULT_ACCOUNT } from '../core/ids';
-import { refusalOf, type Login, type Refusal } from '../services/refusals';
+import { loginsOf as storeLogins, refusalOf, type Login, type Refusal } from '../services/refusals';
 
 /** The logins of the accounts here. */
 export function loginsOf(app: App): Login[] {
-  const logins: Login[] = [];
-  for (const name of [undefined, ...app.store.list()]) {
-    const p = app.store.profile(name);
-    if (p.accountUuid)
-      logins.push({ account: name ?? DEFAULT_ACCOUNT, accountUuid: p.accountUuid, orgUuid: p.orgUuid });
-  }
-  return logins;
+  return storeLogins(app.store);
 }
 
 /** Find them, and keep them as the window's current list (app.refusals). */

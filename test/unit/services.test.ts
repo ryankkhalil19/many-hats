@@ -6,7 +6,7 @@ import { Compat } from '../../src/claude/compat';
 import { cliEnv, cliEnvArgs, findClaudeBinary, LOGIN_OVERRIDE_VARS } from '../../src/claude/cli';
 import { copyName } from '../../src/claude/fork';
 import { folderOfSession, projectDir } from '../../src/claude/paths';
-import { TranscriptReader } from '../../src/claude/transcripts';
+import { TranscriptReader, transcriptShape } from '../../src/claude/transcripts';
 import { AccountsService } from '../../src/services/accounts';
 import {
   archiveMany,
@@ -19,14 +19,16 @@ import {
 } from '../../src/services/bulk';
 import { NO_FOLDER_KEY, PickService, type TerminalEnv } from '../../src/services/pick';
 import { Scanner } from '../../src/services/scanner';
-import { SessionService } from '../../src/services/sessions';
+import { RECOVER_AFTER_MS, SessionService } from '../../src/services/sessions';
+import { runCommand } from '../../src/cli/commands';
 import { UsageRefresher } from '../../src/services/usageRefresh';
 import { Archive } from '../../src/state/archive';
 import { Assignments } from '../../src/state/assignments';
+import { MoveJournal, type MoveRecord } from '../../src/state/moves';
 import { NextTab } from '../../src/state/nextTab';
 import { Picks } from '../../src/state/picks';
 import { buildSidebarState } from '../../src/ui/sidebar/state';
-import { Refusals, type Login } from '../../src/services/refusals';
+import { Refusals, shownAccount, type Login } from '../../src/services/refusals';
 import type { App } from '../../src/ui/app';
 import { A, B, C, D, fakeHome, line, memoryLogger, tempDir } from '../helpers/home';
 import { FakePlatform, FakeTabs, FakeTrash, noSleep } from '../helpers/fakes';
@@ -50,7 +52,7 @@ function terminalEnv(): TerminalEnv & { vars: Map<string, string> } {
 }
 
 /** Everything wired as extension.ts does, against a fake home, platform and editor. */
-function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
+function world(options: { wrapperIsOurs?: boolean; noCli?: boolean; keepFailedCopies?: boolean } = {}) {
   const h = fakeHome();
   h.addAccount('work', 'me@work.example');
   const log = memoryLogger();
@@ -79,12 +81,21 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
   const trash = new FakeTrash(path.join(h.home, '.Trash'));
   const alive = new Set<number>([process.pid]);
   /** Runs of Claude Code for copies, and what the fake one does: fork as Claude Code does. */
-  const copyRuns: { file: string; args: readonly string[]; env?: NodeJS.ProcessEnv; cwd?: string }[] = [];
+  const copyRuns: {
+    file: string;
+    args: readonly string[];
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
+    signal?: AbortSignal;
+  }[] = [];
   const copies = { fork: fakeFork(h.claude), ids: [COPY, COPY2] };
+  const moves = new MoveJournal(h.layout.movesDir);
+  const clock = { now: Date.UTC(2026, 11, 19, 12) };
   const sessions = new SessionService({
     store: h.store,
     assignments,
     archive,
+    moves,
     nextTab,
     scanner,
     platform,
@@ -96,7 +107,7 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
     hostPid,
     wrapperIsOurs,
     run: (file, args, o) => {
-      copyRuns.push({ file, args, env: o?.env, cwd: o?.cwd });
+      copyRuns.push({ file, args, env: o?.env, cwd: o?.cwd, signal: o?.signal });
       return copies.fork(args, o?.cwd ?? '');
     },
     claudeBinary: () => (options.noCli ? undefined : '/x/claude'),
@@ -105,6 +116,8 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
     sleep: noSleep,
     newTabTimeoutMs: 200,
     alive: (pid) => alive.has(pid),
+    now: () => clock.now,
+    ...(options.keepFailedCopies ? { failedCopiesDir: h.layout.failedCopiesDir } : {}),
   });
   const runs: { file: string; args: readonly string[]; env?: NodeJS.ProcessEnv }[] = [];
   const accounts = new AccountsService({
@@ -153,6 +166,8 @@ function world(options: { wrapperIsOurs?: boolean; noCli?: boolean } = {}) {
     tabs,
     trash,
     sessions,
+    moves,
+    clock,
     accounts,
     runs,
     copyRuns,
@@ -754,7 +769,7 @@ test('move as a copy: never while open; the copy is thrown away if the original 
   w.copies.fork = fakeFork(w.claude);
   await assert.rejects(
     w.sessions.replaceSession(A, 'work', '/code/app', WORK),
-    /didn’t make "work" the copy’s owner.*Nothing changed/,
+    /^UserError: Claude Code made the copy for a login that isn’t signed in here, not "me@work\.example", so Claude Code could refuse it there\. Nothing changed\.$/,
   );
   assert.ok(fs.existsSync(original));
   assert.equal(fs.existsSync(copyOf(COPY3)), false);
@@ -768,7 +783,7 @@ test('move as a copy: never while open; the copy is thrown away if the original 
   };
   await assert.rejects(
     w.sessions.replaceSession(A, 'work', '/code/app', WORK),
-    /didn’t make "work" the copy’s owner/,
+    /^UserError: Claude Code didn’t record a login as the copy’s owner\. Sign in to "me@work\.example" again, then move the session again\. Nothing changed\.$/,
     'no owner at all is no better',
   );
 
@@ -1317,4 +1332,721 @@ test('sidebar state: a session Claude Code refused on its account now gets a not
       [D, 'work', undefined],
     ],
   );
+});
+
+test('move as a copy: a copy Claude Code made for the wrong login is kept for a report, with what went with it', async () => {
+  const w = world({ keepFailedCopies: true });
+  fs.writeFileSync(
+    w.store.configFile(undefined),
+    JSON.stringify({
+      oauthAccount: { emailAddress: 'me@home.example', accountUuid: OTHER_LOGIN, organizationUuid: ORG },
+    }),
+  );
+  const original = owned(w, A, 'Auto pipeline');
+  const dir = path.dirname(original);
+  // Another session open now under the same name, as Claude Code's records show it.
+  w.alive.add(480);
+  fs.writeFileSync(
+    path.join(w.claude, 'sessions', '480.json'),
+    JSON.stringify({ pid: 480, sessionId: B, status: 'busy', cwd: '/code/app', name: 'Auto pipeline' }),
+  );
+  const real = fakeFork(w.claude, OTHER_LOGIN);
+  w.copies.fork = async (args, cwd) => {
+    await real(args, cwd);
+    return 'Session renamed to: Auto pipeline-lucky-otter ("Auto pipeline" is held by another live session)\n';
+  };
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /^UserError: Claude Code made the copy for "me@home\.example", not "me@work\.example", so Claude Code could refuse it there\. Nothing changed\. Many Hats kept that copy in ~\/\.many-hats\/failed-copies and logged what it held: please report this, with the log line that says “isn’t that login’s”\.$/,
+  );
+  assert.ok(fs.existsSync(original));
+  const kept = path.join(w.layout.failedCopiesDir, COPY);
+  assert.ok(fs.existsSync(path.join(kept, `${COPY}.jsonl`)), 'kept, out of Claude Code’s folders');
+  assert.ok(fs.existsSync(path.join(kept, COPY)), 'with its folder');
+  assert.equal(fs.existsSync(path.join(dir, `${COPY}.jsonl`)), false, 'so it isn’t listed');
+  assert.equal(w.assignments.get(COPY), undefined);
+  assert.deepEqual(w.moves.list(), []);
+  assert.deepEqual(w.trash.trashed, []);
+  const said = w.log.lines.join('\n');
+  assert.match(
+    said,
+    new RegExp(
+      `moving session ${A} to work: the copy ${COPY} isn’t that login’s: owner records: default, default; it starts: session-owner, user, assistant, assistant, assistant, ai-title, session-owner, custom-title; Remote Control records: 0; open now: pid 480, named like it, busy; Claude Code printed: "Session renamed to: <name>-lucky-otter \\("<name>" is held by another live session\\)"`,
+    ),
+  );
+  assert.ok(!said.includes('Auto pipeline'), 'no session name in the log');
+
+  // No owner at all: kept the same way, and signing in again is the advice.
+  w.copies.ids = [COPY2];
+  w.copies.fork = fakeFork(w.claude);
+  const bare = owned(w, C, 'Bare', OTHER_LOGIN);
+  fs.writeFileSync(
+    bare,
+    fs
+      .readFileSync(bare, 'utf8')
+      .split('\n')
+      .filter((l) => !l.includes('session-owner'))
+      .join('\n'),
+  );
+  await assert.rejects(
+    w.sessions.replaceSession(C, 'work', '/code/app', WORK),
+    /didn’t record a login as the copy’s owner\. Sign in to "me@work\.example" again, then move the session again\. Nothing changed\. Many Hats kept that copy/,
+  );
+  assert.ok(fs.existsSync(path.join(w.layout.failedCopiesDir, COPY2, `${COPY2}.jsonl`)));
+  assert.match(
+    w.log.lines.join('\n'),
+    new RegExp(`the copy ${COPY2} isn’t that login’s: owner records: none;`),
+  );
+
+  // Only the newest two are kept.
+  fs.utimesSync(path.join(w.layout.failedCopiesDir, COPY), 2000, 2000);
+  fs.utimesSync(path.join(w.layout.failedCopiesDir, COPY2), 3000, 3000);
+  for (let i = 0; i < 6; i++) {
+    const old = path.join(w.layout.failedCopiesDir, `0000000${i}-0000-4000-8000-000000000000`);
+    fs.mkdirSync(old, { recursive: true });
+    fs.utimesSync(old, 1000 + i, 1000 + i);
+  }
+  w.copies.ids = [COPY3];
+  w.copies.fork = real;
+  const third = owned(w, D, 'Third');
+  await assert.rejects(w.sessions.replaceSession(D, 'work', '/code/app', WORK), /kept that copy/);
+  assert.ok(fs.existsSync(third));
+  assert.deepEqual(fs.readdirSync(w.layout.failedCopiesDir).sort(), [COPY2, COPY3].sort());
+
+  // A name longer than Claude Code takes is hidden as given to it, and whole.
+  w.copies.ids = [E];
+  const long = `Secret merger with Acme ${'x'.repeat(120)}`;
+  owned(w, F, long);
+  w.copies.fork = async (args, cwd) => {
+    const said = await real(args, cwd);
+    return `${said}(“${long}” is held by another live session)\n`;
+  };
+  await assert.rejects(w.sessions.replaceSession(F, 'work', '/code/app', WORK), /kept that copy/);
+  const logged = w.log.lines.join('\n');
+  assert.ok(!logged.includes('Secret merger'), 'neither the name nor the shortened one');
+  assert.match(
+    logged,
+    /Claude Code printed: "Session renamed to: <name> \(“<name>” is held by another live session\)"/,
+  );
+
+  // An old kept copy that can't be removed doesn't fail the move or leave it in progress.
+  const stuck = path.join(w.layout.failedCopiesDir, '00000009-0000-4000-8000-000000000000');
+  fs.mkdirSync(path.join(stuck, 'inside'), { recursive: true });
+  fs.utimesSync(stuck, 1000, 1000);
+  fs.chmodSync(stuck, 0o500);
+  try {
+    w.copies.ids = ['a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'];
+    w.copies.fork = real;
+    const fourth = 'b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2';
+    owned(w, fourth, 'Fourth');
+    await assert.rejects(w.sessions.replaceSession(fourth, 'work', '/code/app', WORK), /kept that copy/);
+    assert.deepEqual(w.moves.list(), []);
+    assert.match(w.log.lines.join('\n'), /couldn't remove an old kept copy/);
+  } finally {
+    fs.chmodSync(stuck, 0o700);
+  }
+});
+
+test('transcriptShape: the whole of a large transcript, read in pieces, without its messages', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'big.jsonl');
+  const records = [
+    { type: 'progress', data: 'p'.repeat(3 << 20) }, // longer than a piece, and than a fact
+    { type: 'system', subtype: 'compact_boundary' },
+    { type: 'session-owner', accountUuid: OTHER_LOGIN.toUpperCase(), organizationUuid: ORG },
+    { type: 'bridge-session', bridgeSessionId: 'b' },
+    { type: 'user', message: { role: 'user', content: 'x'.repeat(2 << 20) } },
+    { type: 'session-owner', accountUuid: WORK_LOGIN, organizationUuid: ORG },
+  ];
+  fs.writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n'));
+  assert.deepEqual(transcriptShape(file, 4), {
+    head: ['progress', 'system/compact_boundary', 'session-owner', 'bridge-session'],
+    owners: [OTHER_LOGIN, WORK_LOGIN],
+    bridges: 1,
+  });
+});
+
+test('shownAccount: an account by its email, and by its name too when another has that email', () => {
+  const w = world();
+  assert.equal(shownAccount(w.store, 'work'), 'me@work.example');
+  assert.equal(shownAccount(w.store, 'default'), 'me@example.com');
+  assert.equal(shownAccount(w.store, 'gone'), 'gone', 'not signed in: its name');
+  fs.writeFileSync(
+    w.store.configFile(undefined),
+    JSON.stringify({ oauthAccount: { emailAddress: 'me@work.example', accountUuid: OTHER_LOGIN } }),
+  );
+  assert.equal(shownAccount(w.store, 'work'), 'me@work.example (work)');
+  assert.equal(shownAccount(w.store, 'default'), 'me@work.example (default)');
+});
+
+const G = '99999999-9999-4999-8999-999999999999';
+const H = 'abababab-abab-4bab-8bab-abababababab';
+const I = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+const J = 'efefefef-efef-4fef-8fef-efefefefefef';
+const K = '13131313-1313-4313-8313-131313131313';
+const L = '14141414-1414-4414-8414-141414141414';
+
+/** Sign "work" in to WORK's login. */
+function signInWork(w: ReturnType<typeof world>): void {
+  fs.writeFileSync(
+    w.store.configFile('work'),
+    JSON.stringify({
+      oauthAccount: { emailAddress: 'me@work.example', accountUuid: WORK_LOGIN, organizationUuid: ORG },
+    }),
+  );
+}
+
+test('move as a copy: recorded while it goes; stopped, it’s undone before the original goes to the Trash; for scripts, a Trash that fails throws the copy away too', async () => {
+  const w = world();
+  const original = owned(w, A, 'Work');
+  const real = fakeFork(w.claude, WORK_LOGIN);
+  let during: MoveRecord[] = [];
+  w.copies.fork = (args, cwd) => {
+    during = w.moves.list();
+    return real(args, cwd);
+  };
+  const stop = new AbortController();
+  await w.sessions.replaceSession(A, 'work', '/code/app', WORK, { signal: stop.signal });
+  assert.deepEqual(
+    during.map((r) => [r.original, r.copy, r.account, r.folder, r.configDir, r.pid, r.pidStart, r.made]),
+    [[A, COPY, 'work', '/code/app', w.store.dir('work'), process.pid, `pid ${process.pid}`, undefined]],
+    'recorded before Claude Code makes the copy',
+  );
+  assert.equal(w.copyRuns[0]?.signal, stop.signal, 'stopping it stops Claude Code too');
+  assert.deepEqual(w.moves.list(), [], 'cleared once done');
+  assert.ok(!fs.existsSync(original));
+
+  // Stopped while Claude Code copies it: the run fails, and the copy is thrown away.
+  const v = world();
+  const kept = owned(v, A, 'Work');
+  const dir = path.dirname(kept);
+  const halt = new AbortController();
+  v.copies.fork = async (args, cwd) => {
+    await fakeFork(v.claude, WORK_LOGIN)(args, cwd);
+    halt.abort();
+    throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+  };
+  await assert.rejects(
+    v.sessions.replaceSession(A, 'work', '/code/app', WORK, { signal: halt.signal }),
+    /^UserError: Stopped while Claude Code was copying the session\. Nothing changed\.$/,
+  );
+  assert.ok(fs.existsSync(kept));
+  assert.equal(fs.existsSync(path.join(dir, `${COPY}.jsonl`)), false);
+  assert.equal(v.assignments.get(COPY), undefined);
+  assert.deepEqual(v.moves.list(), []);
+
+  // Stopped after Claude Code made the copy: undone before the original goes to the Trash.
+  const after = new AbortController();
+  v.copies.fork = async (args, cwd) => {
+    const said = await fakeFork(v.claude, WORK_LOGIN)(args, cwd);
+    after.abort();
+    return said;
+  };
+  await assert.rejects(
+    v.sessions.replaceSession(A, 'work', '/code/app', WORK, { signal: after.signal }),
+    /Stopped before the original went to the Trash\. Nothing changed/,
+  );
+  assert.ok(fs.existsSync(kept));
+  assert.equal(fs.existsSync(path.join(dir, `${COPY2}.jsonl`)), false);
+  assert.deepEqual(v.trash.trashed, [
+    path.join(dir, `${COPY}.jsonl`),
+    path.join(dir, COPY),
+    path.join(dir, `${COPY2}.jsonl`),
+    path.join(dir, COPY2),
+  ]);
+  assert.deepEqual(v.moves.list(), []);
+
+  // Stopped before it began: nothing is copied.
+  const runs = v.copyRuns.length;
+  await assert.rejects(
+    v.sessions.replaceSession(A, 'work', '/code/app', WORK, { signal: AbortSignal.abort() }),
+    /Stopped before the session was copied\. Nothing changed/,
+  );
+  assert.equal(v.copyRuns.length, runs);
+
+  // A script can't ask which to delete: when the original can't go to the Trash, neither stays
+  // twice. The copy is deleted when the Trash refuses it as well: it has nothing the original lacks.
+  const u = world();
+  const theirs = owned(u, A, 'Work');
+  u.copies.fork = fakeFork(u.claude, WORK_LOGIN);
+  u.trash.trash = () => Promise.reject(new Error('the Trash is full'));
+  await assert.rejects(
+    u.sessions.replaceSession(A, 'work', '/code/app', WORK, { undoIfKept: true }),
+    /The original couldn’t go to the Trash \(the Trash is full\)\. Nothing changed/,
+  );
+  assert.ok(fs.existsSync(theirs));
+  assert.equal(fs.existsSync(path.join(path.dirname(theirs), `${COPY}.jsonl`)), false);
+  assert.equal(fs.existsSync(path.join(path.dirname(theirs), COPY)), false);
+  assert.equal(u.assignments.get(COPY), undefined);
+  assert.deepEqual(u.moves.list(), []);
+  assert.match(u.log.lines.join('\n'), /couldn't go to the Trash: the Trash is full\nwarn so it was deleted/);
+
+  // Neither the Trash nor a delete takes the copy: its record stays, to be cleared up later.
+  const t = world();
+  const stuck = owned(t, A, 'Work');
+  const tdir = path.dirname(stuck);
+  t.copies.fork = fakeFork(t.claude, WORK_LOGIN);
+  t.trash.trash = () => (fs.chmodSync(tdir, 0o555), Promise.reject(new Error('the Trash is full')));
+  try {
+    await assert.rejects(
+      t.sessions.replaceSession(A, 'work', '/code/app', WORK, { undoIfKept: true }),
+      /The original couldn’t go to the Trash \(the Trash is full\)\. The original is as it was; its copy couldn’t be thrown away yet, and Many Hats will try again\./,
+    );
+  } finally {
+    fs.chmodSync(tdir, 0o755);
+  }
+  assert.ok(fs.existsSync(stuck));
+  assert.ok(fs.existsSync(path.join(tdir, `${COPY}.jsonl`)));
+  assert.deepEqual(
+    t.moves.list().map((r) => r.copy),
+    [COPY],
+  );
+  assert.equal(t.assignments.accountOf(COPY), 'work', 'still its account until it’s gone');
+
+  // The same when Claude Code's run fails and what it wrote can't be removed.
+  const s2 = world();
+  const kept2 = owned(s2, A, 'Work');
+  const s2dir = path.dirname(kept2);
+  s2.copies.fork = async (args, cwd) => {
+    await fakeFork(s2.claude, WORK_LOGIN)(args, cwd);
+    throw new Error('Command failed: claude -p\nboom');
+  };
+  s2.trash.trash = () => (fs.chmodSync(s2dir, 0o555), Promise.reject(new Error('the Trash is full')));
+  try {
+    await assert.rejects(
+      s2.sessions.replaceSession(A, 'work', '/code/app', WORK),
+      /^UserError: Claude Code couldn’t copy the session: boom\. What Claude Code had copied couldn’t be removed, so it may be listed\. The original is as it was, and Many Hats will try again to remove the copy\.$/,
+    );
+    fs.chmodSync(s2dir, 0o755);
+    await assert.rejects(
+      s2.sessions.copySession(A, 'work', 'Again', '/code/app'),
+      /^UserError: Claude Code couldn’t copy the session: boom\. What Claude Code had copied couldn’t be removed, so it may be listed\.$/,
+    );
+  } finally {
+    fs.chmodSync(s2dir, 0o755);
+  }
+  assert.deepEqual(
+    s2.moves.list().map((r) => r.copy),
+    [COPY],
+  );
+
+  // Waiting behind another copy: its time starts when Claude Code starts on it.
+  const q = world();
+  owned(q, A, 'Work');
+  owned(q, B, 'Other');
+  const forkQ = fakeFork(q.claude, WORK_LOGIN);
+  const seen: number[] = [];
+  q.copies.fork = async (args, cwd) => {
+    const r = q.moves.list()[0];
+    if (r) seen.push(r.startedAt);
+    const said = await forkQ(args, cwd);
+    q.clock.now += 5 * 60_000;
+    return said;
+  };
+  const begun = q.clock.now;
+  await Promise.all([
+    q.sessions.copySession(B, 'work', 'Other', '/code/app'),
+    q.sessions.replaceSession(A, 'work', '/code/app', WORK),
+  ]);
+  assert.equal(seen.at(-1), begun + 5 * 60_000);
+
+  // Its record cleared up by another process while Claude Code copied: it doesn't go on.
+  const x = world();
+  const mine = owned(x, A, 'Work');
+  x.copies.fork = async (args, cwd) => {
+    const said = await fakeFork(x.claude, WORK_LOGIN)(args, cwd);
+    x.moves.finish(COPY);
+    return said;
+  };
+  await assert.rejects(
+    x.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /^UserError: Another process cleared up this move meanwhile\. Nothing changed\.$/,
+  );
+  assert.ok(fs.existsSync(mine));
+  assert.equal(fs.existsSync(path.join(path.dirname(mine), `${COPY}.jsonl`)), false);
+  assert.deepEqual(x.moves.list(), []);
+});
+
+test('move as a copy: refused while another process moves it, even one that started first and slept; one stopped partway is cleared up first, once its Claude Code run must be over', async () => {
+  const w = world();
+  const original = owned(w, A, 'Work');
+  const dir = path.dirname(original);
+  const earlier: MoveRecord = {
+    original: A,
+    copy: E,
+    account: 'work',
+    folder: '/code/app',
+    configDir: w.store.dir('work'),
+    pid: 777,
+    startedAt: w.clock.now - 1000,
+  };
+  w.alive.add(777);
+  w.moves.start(earlier);
+  await assert.rejects(w.sessions.replaceSession(A, 'work', '/code/app', WORK), /already being moved/);
+
+  // Its process was killed while Claude Code wrote the copy.
+  w.alive.delete(777);
+  fs.writeFileSync(path.join(dir, `${E}.jsonl`), 'half a copy');
+  const then = earlier.startedAt / 1000 + 10;
+  fs.utimesSync(path.join(dir, `${E}.jsonl`), then, then);
+  w.assignments.set(E, 'work', 'copied');
+  await assert.rejects(
+    w.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /stopped partway a few minutes ago/,
+  );
+  assert.equal(w.copyRuns.length, 0);
+  assert.deepEqual(await w.sessions.recoverMoves(), [], 'too soon for housekeeping too');
+
+  w.clock.now += RECOVER_AFTER_MS;
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  const out = await w.sessions.replaceSession(A, 'work', '/code/app', WORK);
+  assert.equal(out.id, COPY);
+  assert.equal(fs.existsSync(path.join(dir, `${E}.jsonl`)), false, 'the half copy went to the Trash');
+  assert.equal(w.assignments.get(E), undefined);
+  assert.deepEqual(w.moves.list(), []);
+
+  // Its pid is alive, but that process started later: another process now.
+  const v = world();
+  owned(v, A, 'Work');
+  v.alive.add(778);
+  v.moves.start({ ...earlier, configDir: null, pid: 778, pidStart: 'an earlier process' });
+  v.clock.now += RECOVER_AFTER_MS;
+  v.copies.fork = fakeFork(v.claude, WORK_LOGIN);
+  assert.equal((await v.sessions.replaceSession(A, 'work', '/code/app', WORK)).id, COPY);
+
+  // The same process, hours later (the Mac slept): still moving it, however long ago it began.
+  const u = world();
+  owned(u, A, 'Work');
+  u.alive.add(779);
+  u.moves.start({ ...earlier, pid: 779, pidStart: 'pid 779', startedAt: u.clock.now - 2 * 3600e3 });
+  await assert.rejects(u.sessions.replaceSession(A, 'work', '/code/app', WORK), /already being moved/);
+  assert.deepEqual(await u.sessions.recoverMoves(), []);
+  assert.equal(u.moves.list().length, 1);
+
+  // Another process records its move of it just after this one looked: only one goes on.
+  const t = world();
+  owned(t, A, 'Work');
+  t.alive.add(780);
+  t.copies.ids = Object.assign([COPY], {
+    shift(): string {
+      t.moves.start({ ...earlier, copy: E, pid: 780, pidStart: 'pid 780' });
+      return COPY;
+    },
+  });
+  await assert.rejects(t.sessions.replaceSession(A, 'work', '/code/app', WORK), /already being moved/);
+  assert.equal(t.copyRuns.length, 0);
+  assert.deepEqual(
+    t.moves.list().map((r) => r.copy),
+    [E],
+    'its own record is gone, the other’s stays',
+  );
+});
+
+test('recover moves: one stopped before the original went to the Trash is undone, unless its copy was used; one stopped after is finished; running or recent ones wait', async () => {
+  const w = world();
+  const dir = projectDir(w.claude, '/code/app');
+  const copy = (id: string, body = 'copy'): { size: number; mtimeMs: number } => {
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${body}\n`);
+    w.assignments.set(id, 'work', 'copied');
+    const st = fs.statSync(path.join(dir, `${id}.jsonl`));
+    return { size: st.size, mtimeMs: st.mtimeMs };
+  };
+  const record = (original: string, id: string, more: Partial<MoveRecord> = {}): void =>
+    w.moves.start({
+      original,
+      copy: id,
+      account: 'work',
+      folder: '/code/app',
+      configDir: null,
+      pid: 999,
+      startedAt: w.clock.now - RECOVER_AFTER_MS,
+      ...more,
+    });
+  // Stopped before the Trash, copy as Claude Code made it: undone.
+  owned(w, A, 'One');
+  record(A, E, { made: copy(E) });
+  // Stopped before the Trash, copy written to since: both stay.
+  owned(w, B, 'Two');
+  const made = copy(F);
+  fs.appendFileSync(path.join(dir, `${F}.jsonl`), 'a new message\n');
+  record(B, F, { made });
+  // Stopped after the original went to the Trash: the records are finished.
+  w.archive.set(C, true);
+  w.assignments.set(C, 'default', 'observed');
+  record(C, COPY3, { made: copy(COPY3) });
+  // Stopped before the copy was made, and the original is gone anyway: left as it is.
+  record(J, G);
+  // Its copy is open: both stay.
+  owned(w, H, 'Three');
+  record(H, I, { made: copy(I) });
+  w.live(450, I);
+  // Still going, and stopped too recently: left alone.
+  w.alive.add(451);
+  owned(w, K, 'Four');
+  record(K, COPY2, { pid: 451 });
+  record(L, '12121212-1212-4212-8212-121212121212', { startedAt: w.clock.now - 1000 });
+
+  const done = (await w.sessions.recoverMoves()).map((d) => d.text).join('\n');
+  assert.equal(done.split('\n').length, 5);
+  assert.match(done, new RegExp(`undid the move of session ${A}.*${E} went to the Trash`));
+  assert.equal(fs.existsSync(path.join(dir, `${E}.jsonl`)), false);
+  assert.equal(w.assignments.get(E), undefined);
+  assert.ok(fs.existsSync(path.join(dir, `${A}.jsonl`)));
+  assert.match(done, new RegExp(`${F} has been used since: both stay`));
+  assert.ok(fs.existsSync(path.join(dir, `${F}.jsonl`)));
+  assert.match(done, new RegExp(`finished the move of session ${C} to work as ${COPY3}`));
+  assert.equal(w.archive.has(COPY3), true);
+  assert.equal(w.archive.has(C), false);
+  assert.equal(w.assignments.get(C), undefined);
+  assert.equal(w.assignments.accountOf(COPY3), 'work');
+  assert.match(done, new RegExp(`${J} to work stopped before its copy ${G} was made`));
+  assert.match(done, new RegExp(`${I} has been used since: both stay`));
+  assert.ok(fs.existsSync(path.join(dir, `${I}.jsonl`)));
+  assert.deepEqual(
+    w.moves
+      .list()
+      .map((r) => r.original)
+      .sort(),
+    [K, L].sort(),
+  );
+
+  // Whether its copy is open can't be told: left for later.
+  const v = world();
+  const vdir = projectDir(v.claude, '/code/app');
+  owned(v, A, 'One');
+  fs.writeFileSync(path.join(vdir, `${E}.jsonl`), 'copy\n');
+  // Written while Claude Code made it, by the test's clock, not the real one.
+  const madeAt = (v.clock.now - RECOVER_AFTER_MS) / 1000 + 10;
+  fs.utimesSync(path.join(vdir, `${E}.jsonl`), madeAt, madeAt);
+  v.moves.start({
+    original: A,
+    copy: E,
+    account: 'work',
+    folder: '/code/app',
+    configDir: null,
+    pid: 999,
+    startedAt: v.clock.now - RECOVER_AFTER_MS,
+  });
+  v.alive.add(460);
+  fs.writeFileSync(path.join(v.claude, 'sessions', '460.json'), '{ not json');
+  assert.deepEqual(await v.sessions.recoverMoves(), []);
+  assert.equal(v.moves.list().length, 1);
+  assert.ok(fs.existsSync(path.join(vdir, `${E}.jsonl`)));
+  await assert.rejects(
+    v.sessions.replaceSession(A, 'work', '/code/app', WORK),
+    /can’t tell whether that session is open/,
+  );
+  fs.rmSync(path.join(v.claude, 'sessions', '460.json'));
+  v.copies.fork = fakeFork(v.claude, WORK_LOGIN);
+  assert.equal(
+    (await v.sessions.replaceSession(A, 'work', '/code/app', WORK)).id,
+    COPY,
+    'cleared up, then moved',
+  );
+  assert.equal(fs.existsSync(path.join(vdir, `${E}.jsonl`)), false);
+
+  // Killed before its copy was recorded: a copy written after Claude Code's run must have ended
+  // was used. A copy only in the account's own project folder counts. Once the copy was recorded,
+  // its process gone, it's cleared up at once.
+  const x = world();
+  const xdir = projectDir(x.claude, '/code/app');
+  const theirDir = projectDir(x.store.dir('work'), '/code/app');
+  fs.mkdirSync(theirDir, { recursive: true });
+  const start = x.clock.now - RECOVER_AFTER_MS;
+  const at = (file: string, ms: number): void => fs.utimesSync(file, ms / 1000, ms / 1000);
+  const rec = (original: string, id: string, more: Partial<MoveRecord> = {}): void =>
+    x.moves.start({
+      original,
+      copy: id,
+      account: 'work',
+      folder: '/code/app',
+      configDir: x.store.dir('work'),
+      pid: 999,
+      startedAt: start,
+      ...more,
+    });
+  owned(x, A, 'One');
+  fs.writeFileSync(path.join(xdir, `${E}.jsonl`), 'as made\n');
+  at(path.join(xdir, `${E}.jsonl`), start + 60_000);
+  rec(A, E);
+  owned(x, B, 'Two');
+  fs.writeFileSync(path.join(xdir, `${F}.jsonl`), 'used later\n');
+  at(path.join(xdir, `${F}.jsonl`), start + RECOVER_AFTER_MS + 1000);
+  rec(B, F);
+  owned(x, C, 'Three');
+  fs.writeFileSync(path.join(theirDir, `${G}.jsonl`), 'made\n');
+  const g = fs.statSync(path.join(theirDir, `${G}.jsonl`));
+  fs.appendFileSync(path.join(theirDir, `${G}.jsonl`), 'and used\n');
+  rec(C, G, { made: { size: g.size, mtimeMs: g.mtimeMs } });
+  owned(x, H, 'Four');
+  fs.writeFileSync(path.join(xdir, `${I}.jsonl`), 'made\n');
+  const i = fs.statSync(path.join(xdir, `${I}.jsonl`));
+  rec(H, I, { made: { size: i.size, mtimeMs: i.mtimeMs }, startedAt: x.clock.now - 1000 });
+  const outcomes = Object.fromEntries((await x.sessions.recoverMoves()).map((d) => [d.copy, d.outcome]));
+  assert.deepEqual(outcomes, { [E]: 'undone', [F]: 'kept', [G]: 'kept', [I]: 'undone' });
+  assert.equal(fs.existsSync(path.join(xdir, `${E}.jsonl`)), false);
+  assert.ok(fs.existsSync(path.join(xdir, `${F}.jsonl`)));
+  assert.ok(fs.existsSync(path.join(theirDir, `${G}.jsonl`)));
+  assert.deepEqual(x.moves.list(), []);
+
+  // Recovery never deletes: a copy the Trash refuses stays, and so does its record. Nor is a
+  // folder that can't be read taken for one that's gone.
+  const y = world();
+  const ydir = projectDir(y.claude, '/code/app');
+  owned(y, A, 'One');
+  fs.writeFileSync(path.join(ydir, `${E}.jsonl`), 'made\n');
+  const e = fs.statSync(path.join(ydir, `${E}.jsonl`));
+  y.moves.start({
+    original: A,
+    copy: E,
+    account: 'work',
+    folder: '/code/app',
+    configDir: null,
+    pid: 999,
+    startedAt: y.clock.now,
+    made: { size: e.size, mtimeMs: e.mtimeMs },
+  });
+  y.trash.trash = () => Promise.reject(new Error('the Trash is full'));
+  assert.deepEqual(await y.sessions.recoverMoves(), []);
+  assert.ok(fs.existsSync(path.join(ydir, `${E}.jsonl`)));
+  assert.equal(y.moves.list().length, 1);
+  assert.match(y.log.lines.join('\n'), new RegExp(`its copy ${E} couldn’t go to the Trash`));
+  fs.chmodSync(ydir, 0o600);
+  try {
+    assert.deepEqual(await y.sessions.recoverMoves(), []);
+  } finally {
+    fs.chmodSync(ydir, 0o755);
+  }
+  assert.equal(y.moves.list().length, 1);
+  assert.match(y.log.lines.join('\n'), /EACCES/);
+});
+
+test('command line: move does what the sidebar does and says so in one line of JSON; anything it can’t do is refused with nothing changed', async () => {
+  const w = world();
+  signInWork(w);
+  const cli = (...argv: string[]) =>
+    runCommand(argv, {
+      store: w.store,
+      assignments: w.assignments,
+      sessions: w.sessions,
+      transcripts: new TranscriptReader(),
+      log: w.log,
+      version: '9.9.9',
+    });
+  assert.deepEqual(await cli('version'), { code: 0, out: { ok: true, version: '9.9.9' } });
+  for (const argv of [
+    [],
+    ['frobnicate'],
+    ['move', A],
+    ['move', 'nope', 'work', '/code/app'],
+    ['move', A, 'work', 'code/app'],
+    ['owner', A, '/code/app', 'more'],
+  ]) {
+    const r = await cli(...argv);
+    assert.equal(r.code, 2, argv.join(' '));
+    assert.equal(r.out.ok, false);
+    assert.ok(Array.isArray(r.out.usage));
+  }
+
+  // Its owner is the account's login: assigned, same ID.
+  owned(w, A, 'Mine', WORK_LOGIN);
+  assert.deepEqual(await cli('move', A, 'work', '/code/app'), {
+    code: 0,
+    out: { ok: true, kind: 'moved', oldId: A, newId: A, changed: true },
+  });
+  assert.equal(w.assignments.accountOf(A), 'work');
+  assert.deepEqual((await cli('move', A, 'work', '/code/app/')).out.changed, false, 'already there');
+
+  // Another login's: Claude Code copies it there, and the original goes to the Trash.
+  const theirs = owned(w, B, 'Theirs');
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  assert.deepEqual(await cli('move', B, 'work', '/code/app'), {
+    code: 0,
+    out: { ok: true, kind: 'copied', oldId: B, newId: COPY, name: 'Theirs', compacted: false },
+  });
+  assert.ok(!fs.existsSync(theirs));
+
+  const refused = async (argv: string[], reason: RegExp): Promise<void> => {
+    const r = await cli(...argv);
+    assert.equal(r.code, 1, argv.join(' '));
+    assert.equal(r.out.ok, false);
+    assert.match(String(r.out.reason), reason);
+  };
+  await refused(['move', C, 'work', '/code/app'], /isn’t saved in \/code\/app’s project folder/);
+  const open = owned(w, C, 'Open');
+  w.live(470, C);
+  await refused(['move', C, 'work', '/code/app'], /That session is open/);
+  fs.rmSync(path.join(w.claude, 'sessions', '470.json'));
+  await refused(['move', C, 'nope', '/code/app'], /There is no account "nope"/);
+  w.addAccount('idle');
+  await refused(['move', C, 'idle', '/code/app'], /"idle" isn’t signed in\. Nothing changed/);
+  w.copies.ids = [COPY2];
+  w.copies.fork = () => Promise.reject(new Error('Command failed: claude -p\nboom'));
+  await refused(
+    ['move', C, 'work', '/code/app'],
+    /Claude Code couldn’t copy the session: boom\. Nothing changed/,
+  );
+  w.copies.ids = [COPY3];
+  w.copies.fork = fakeFork(w.claude, WORK_LOGIN);
+  const trash = w.trash.trash.bind(w.trash);
+  w.trash.trash = (p) => (p === open ? Promise.reject(new Error('no Trash here')) : trash(p));
+  await refused(
+    ['move', C, 'work', '/code/app'],
+    /The original couldn’t go to the Trash \(no Trash here\)\. Nothing changed/,
+  );
+  assert.ok(fs.existsSync(open));
+  assert.equal(fs.existsSync(path.join(path.dirname(open), `${COPY3}.jsonl`)), false);
+  assert.deepEqual(w.moves.list(), []);
+  assert.match(w.log.lines.join('\n'), /move .* nope \/code\/app: There is no account "nope"/);
+
+  // Killed after the original went to the Trash: the next move of it finishes that one, and says so.
+  const K2 = '16161616-1616-4616-8616-161616161616';
+  const killed = owned(w, K2, 'Killed');
+  w.moves.start({
+    original: K2,
+    copy: COPY2,
+    account: 'work',
+    folder: '/code/app',
+    configDir: w.store.dir('work'),
+    pid: 999,
+    startedAt: w.clock.now,
+    made: { size: 1, mtimeMs: 1 },
+  });
+  fs.rmSync(killed);
+  w.assignments.set(K2, 'default', 'observed');
+  assert.deepEqual(await cli('move', K2, 'work', '/code/app'), {
+    code: 0,
+    out: { ok: true, kind: 'copied', oldId: K2, newId: COPY2, recovered: true },
+  });
+  assert.equal(w.assignments.get(K2), undefined);
+  await refused(['move', K2, 'work', '/code/app'], /isn’t saved/);
+
+  // Who it belongs to, and whether Claude Code refused it: read only.
+  assert.deepEqual(await cli('owner', A), {
+    code: 0,
+    out: { ok: true, id: A, hasOwner: true, owner: 'work', assigned: 'work' },
+  });
+  assert.deepEqual((await cli('owner', C, '/code/app')).out, {
+    ok: true,
+    id: C,
+    hasOwner: true,
+    owner: null,
+    assigned: null,
+  });
+  assert.equal((await cli('refused', C)).out.refused, true);
+  w.talk(J);
+  assert.deepEqual(await cli('refused', J), {
+    code: 0,
+    out: { ok: true, id: J, refused: false, reason: null, at: null },
+  });
+  const M = '15151515-1515-4515-8515-151515151515';
+  await refused(['owner', M], /isn’t saved in any project folder/);
+  await refused(['owner', M, '/code/app'], /isn’t saved in \/code\/app’s project folder/);
+  // One file through a symlinked project folder is one session; two files are ambiguous.
+  const projects = path.join(w.claude, 'projects');
+  fs.symlinkSync(path.dirname(open), path.join(projects, '-code'));
+  assert.equal((await cli('owner', C)).code, 0);
+  fs.mkdirSync(path.join(projects, '-elsewhere'));
+  fs.copyFileSync(open, path.join(projects, '-elsewhere', `${C}.jsonl`));
+  await refused(['owner', C], /more than one project folder: give its folder/);
 });

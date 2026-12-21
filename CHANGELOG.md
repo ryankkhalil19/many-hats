@@ -4,6 +4,19 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-21
+
+### Added
+
+- **A command line for scripts.** `~/.many-hats/bin/many-hats move <session id> <account> <folder>` moves a session exactly as the sidebar does. A script can call it with no editor running. It prints one line of JSON with the session's new ID when it was copied. On any refusal or failure, it changes nothing. `owner` and `refused` tell which account a session belongs to and whether Claude Code refused it. Many Hats installs it at start-up and runs it with the editor's own Node.
+
+### Fixed
+
+- **A move to another login that stops partway is cleared up.** If the window closed, or the move was stopped, after Claude Code made the copy but before the original went to the Trash, both stayed listed. Many Hats now records each such move until it's done. Once the window that moved it is gone, it throws the leftover copy away, or finishes the move if the original is already in the Trash. A copy that was opened or used since is kept. Two windows can no longer move one session at once.
+- **A stopped copy no longer leaves a session behind.** Many Hats threw a stopped copy away as soon as it asked Claude Code to stop, and Claude Code could still write the copy as it stopped. It now waits for Claude Code to exit.
+- A copy that failed its checks and that the Trash also refused is now deleted, instead of staying listed as a session.
+- **A move whose copy Claude Code made for the wrong login says so.** It said to sign in again, even when the login worked, and called the default account "default". It now names accounts by their email, says which login the copy went to, and suggests signing in again only when the copy has no owner. Many Hats keeps such a copy in `~/.many-hats/failed-copies` (the newest two) instead of the Trash, and logs what it held without its messages, so the cause can be found.
+
 ## [1.4.1] - 2026-12-19
 
 ### Changed

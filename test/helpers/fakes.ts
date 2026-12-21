@@ -11,6 +11,8 @@ export class FakePlatform implements Platform {
   envs = new Map<number, ProcessEnv>();
   deletedLogins: string[] = [];
   usersOf = new Map<string, number>();
+  /** When each process started; any other pid started at "pid <pid>". */
+  starts = new Map<number, string>();
 
   env(pid: number, env: Partial<ProcessEnv>): void {
     this.envs.set(pid, {
@@ -31,6 +33,9 @@ export class FakePlatform implements Platform {
   }
   forgetEnv(): void {}
   pruneEnvCache(): void {}
+  processStart(pid: number): Promise<string | undefined> {
+    return Promise.resolve(this.starts.get(pid) ?? `pid ${pid}`);
+  }
   processesUsing(dir: string): Promise<number> {
     return Promise.resolve(this.usersOf.get(dir) ?? 0);
   }

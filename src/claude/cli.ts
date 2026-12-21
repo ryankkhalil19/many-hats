@@ -5,6 +5,9 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { compareVersions } from '../core/versions';
+import { readDirOrEmpty } from '../infra/fsx';
+import { EDITORS } from '../uninstall/editors';
 
 /**
  * A background run shouldn't update Claude Code or send its analytics. MANY_HATS_BACKGROUND marks
@@ -40,15 +43,36 @@ export function findClaudeBinary(home: string, extensionPath?: string): string |
     '/opt/homebrew/bin/claude',
     '/usr/local/bin/claude',
   ];
-  return candidates.find((p): p is string => {
-    if (!p) return false;
-    try {
-      fs.accessSync(p, fs.constants.X_OK);
-      return fs.statSync(p).isFile();
-    } catch {
-      return false;
+  return candidates.find((p): p is string => Boolean(p) && isExecutableFile(p as string));
+}
+
+function isExecutableFile(p: string): boolean {
+  try {
+    fs.accessSync(p, fs.constants.X_OK);
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The newest Claude Code extension installed in any editor (~/.<editor>/extensions), for the
+ * command line, which runs outside an editor: the CLI it bundles is the one a window would use.
+ * @returns its folder
+ */
+export function newestClaudeExtension(home: string): string | undefined {
+  let best: { dir: string; version: string } | undefined;
+  for (const editor of Object.keys(EDITORS)) {
+    const root = path.join(home, editor, 'extensions');
+    for (const name of readDirOrEmpty(root)) {
+      const m = /^anthropic\.claude-code-(\d+\.\d+\.\d+)(?:-[a-z0-9-]+)?$/.exec(name);
+      if (!m?.[1]) continue;
+      if (best && compareVersions(m[1], best.version) <= 0) continue;
+      if (!isExecutableFile(path.join(root, name, 'resources', 'native-binary', 'claude'))) continue;
+      best = { dir: path.join(root, name), version: m[1] };
     }
-  });
+  }
+  return best?.dir;
 }
 
 /**

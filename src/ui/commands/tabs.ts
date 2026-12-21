@@ -11,7 +11,7 @@ import { signIn, addAccount, removeAccount, signInPicker } from './accounts';
 import { copyName, defaultCopyName } from '../../claude/fork';
 import { folderOfSession, projectDir } from '../../claude/paths';
 import { extraOrUndefined } from '../../core/ids';
-import { moveKind } from '../../services/refusals';
+import { moveKind, shownAccount } from '../../services/refusals';
 import type { MoveOutcome } from '../../services/sessions';
 
 const reloadWindow = (): Thenable<unknown> => vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -133,21 +133,22 @@ export async function copySession(
   title: string,
   folder: string,
 ): Promise<void> {
+  const shown = shownAccount(app.store, account);
   const name = await vscode.window.showInputBox({
-    title: `Copy "${title}" to ${account}`,
+    title: `Copy "${title}" to ${shown}`,
     prompt: 'Name the copy. The original stays as it is.',
     value: defaultCopyName(title),
     validateInput: (v) => (copyName(v) ? undefined : 'Give the copy a name.'),
   });
   if (name === undefined) return;
   const outcome = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `Copying "${title}" to ${account}…` },
+    { location: vscode.ProgressLocation.Notification, title: `Copying "${title}" to ${shown}…` },
     () => app.sessions.copySession(id, account, name, folder),
   );
   app.refresh();
   if (!outcome.signedIn) {
     const go = await vscode.window.showWarningMessage(
-      `Copied as "${outcome.name}" on "${account}", which isn't signed in yet. Sign in to it, then open the copy.`,
+      `Copied as "${outcome.name}" on "${shown}", which isn't signed in yet. Sign in to it, then open the copy.`,
       'Sign In',
     );
     if (go) signIn(app, extraOrUndefined(account));
@@ -163,6 +164,7 @@ export async function copySession(
  */
 export async function moveSession(app: App, id: string, account: string, title: string): Promise<void> {
   const { defaultDir } = app.store;
+  const shown = shownAccount(app.store, account);
   const folder = folderOfSession(defaultDir, localFolders(), id);
   const file = folder
     ? path.join(projectDir(defaultDir, folder), `${id}.jsonl`)
@@ -177,7 +179,7 @@ export async function moveSession(app: App, id: string, account: string, title: 
   const kind = moveKind(owner, login);
   if (kind === 'signIn') {
     const go = await vscode.window.showWarningMessage(
-      `Sign in to "${account}" first. Claude Code ties "${title}" to the login it began on, and Many Hats needs "${account}"’s login to tell whether moving it there takes a copy.`,
+      `Sign in to "${shown}" first. Claude Code ties "${title}" to the login it began on, and Many Hats needs "${shown}"’s login to tell whether moving it there takes a copy.`,
       'Sign In',
     );
     if (go) signIn(app, extraOrUndefined(account));
@@ -185,21 +187,21 @@ export async function moveSession(app: App, id: string, account: string, title: 
   }
   if (kind === 'copy' && !folder) {
     void vscode.window.showWarningMessage(
-      `"${title}" began on another login, so moving it to "${account}" means Claude Code copies it there. Many Hats does that only for sessions in this window’s folders: open its folder, then move it from the Many Hats sidebar.`,
+      `"${title}" began on another login, so moving it to "${shown}" means Claude Code copies it there. Many Hats does that only for sessions in this window’s folders: open its folder, then move it from the Many Hats sidebar.`,
     );
     return;
   }
   if (kind === 'copy' && folder && login) {
     if (app.scanner.running().some((t) => t.sessionId?.toLowerCase() === id.toLowerCase())) {
       const go = await vscode.window.showWarningMessage(
-        `"${title}" is open. Claude Code ties it to the login it began on, so moving it to "${account}" makes a copy there and sends the original to the Trash, which can’t happen while it’s open. Close its tab, then move it from the Many Hats sidebar, or copy it now and keep the original.`,
+        `"${title}" is open. Claude Code ties it to the login it began on, so moving it to "${shown}" makes a copy there and sends the original to the Trash, which can’t happen while it’s open. Close its tab, then move it from the Many Hats sidebar, or copy it now and keep the original.`,
         'Copy Instead',
       );
       if (go) await copySession(app, id, account, title, folder);
       return;
     }
     const out = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Moving "${title}" to ${account}…` },
+      { location: vscode.ProgressLocation.Notification, title: `Moving "${title}" to ${shown}…` },
       () => app.sessions.replaceSession(id, account, folder, login),
     );
     scanRefusals(app, localFolders());
@@ -209,11 +211,11 @@ export async function moveSession(app: App, id: string, account: string, title: 
       : '';
     if (out.kept)
       void vscode.window.showWarningMessage(
-        `"${title}" is now on "${account}", but the original couldn’t go to the Trash (${out.kept}), so it’s listed twice. Delete the one on the old account.`,
+        `"${title}" is now on "${shown}", but the original couldn’t go to the Trash (${out.kept}), so it’s listed twice. Delete the one on the old account.`,
       );
     else
       void vscode.window.showInformationMessage(
-        `Moved "${title}" to "${account}". Claude Code ties a conversation to the login it began on, so it copied this one there (with a new session ID), and the original went to the Trash.${earlier}`,
+        `Moved "${title}" to "${shown}". Claude Code ties a conversation to the login it began on, so it copied this one there (with a new session ID), and the original went to the Trash.${earlier}`,
       );
     return;
   }
@@ -237,20 +239,21 @@ function transcriptAnywhere(claudeDir: string, id: string): string | undefined {
 
 async function afterMove(app: App, outcome: MoveOutcome, title: string, account: string): Promise<void> {
   if (outcome.runsThere) return;
+  const shown = shownAccount(app.store, account);
   if (!outcome.signedIn) {
     void vscode.window.showWarningMessage(
-      `"${account}" isn't signed in yet. Sign in to it before "${title}" next starts.`,
+      `"${shown}" isn't signed in yet. Sign in to it before "${title}" next starts.`,
     );
   }
   if (outcome.running === 'here') {
     const go = await vscode.window.showInformationMessage(
-      `"${title}" moves to "${account}" when it restarts. Reload the window to move it now? Claude Code tabs here restart and pick up where they were.`,
+      `"${title}" moves to "${shown}" when it restarts. Reload the window to move it now? Claude Code tabs here restart and pick up where they were.`,
       'Reload Window',
     );
     if (go) await reloadWindow();
   } else if (outcome.running === 'elsewhere') {
     void vscode.window.showInformationMessage(
-      `"${title}" is open in another window. It moves to "${account}" when that tab restarts.`,
+      `"${title}" is open in another window. It moves to "${shown}" when that tab restarts.`,
     );
   }
 }

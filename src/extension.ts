@@ -25,6 +25,7 @@ import { AccountsService } from './services/accounts';
 import { ConfigSync } from './services/configSync';
 import { checkHealth, repairAll, type HealthCheck } from './services/health';
 import { Refusals } from './services/refusals';
+import { installCli } from './services/cliInstall';
 import { installLauncher } from './services/launcher';
 import { housekeeping } from './services/maintenance';
 import { TrustSync } from './services/trustSync';
@@ -36,6 +37,7 @@ import { AccountStore } from './state/accounts';
 import { Archive } from './state/archive';
 import { Assignments } from './state/assignments';
 import { ensureLayout, layoutFor, wrapperPlan, type Layout } from './state/layout';
+import { MoveJournal } from './state/moves';
 import { NextTab } from './state/nextTab';
 import { Picks } from './state/picks';
 import type { App } from './ui/app';
@@ -82,6 +84,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   const assignments = new Assignments(layout.assignmentsDir, (n) => store.usable(n));
   const picks = new Picks(layout.picksDir);
   const archive = new Archive(layout.archiveDir);
+  const moves = new MoveJournal(layout.movesDir);
   const nextTab = new NextTab(layout.nextDir);
 
   // First, before anything can start Claude in this window: the account new tabs start on.
@@ -105,6 +108,15 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   }
   const wrapperIsOurs = (): boolean => wrapperSetting().global === layout.launcher;
   void ensureWrapper(layout, log);
+  // The command line for scripts, run by this editor's own Node (Electron run as Node).
+  try {
+    const version = (context.extension.packageJSON as { version?: unknown }).version;
+    const cli = fs.readFileSync(context.asAbsolutePath('dist/cli.js'), 'utf8');
+    if (installCli(layout, cli, process.execPath, typeof version === 'string' ? version : '0.0.0'))
+      log.info(`installed the command line at ${layout.cli}`);
+  } catch (e) {
+    log.error(`couldn't install the command line: ${errorText(e)}`);
+  }
 
   const platform = platformFor(process.platform, run);
   const claudeBinary = (): string | undefined => findClaudeBinary(home, claudeExtension()?.extensionPath);
@@ -134,6 +146,8 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     store,
     assignments,
     archive,
+    moves,
+    failedCopiesDir: layout.failedCopiesDir,
     nextTab,
     scanner,
     platform,
@@ -257,7 +271,13 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     context.subscriptions.push({ dispose: () => (clearTimeout(first), clearInterval(every)) });
   };
   keep(
-    () => housekeeping({ claudeDir: store.defaultDir, assignments, archive, nextTab, picks, log }),
+    () => {
+      housekeeping({ claudeDir: store.defaultDir, assignments, archive, nextTab, picks, log });
+      void sessions.recoverMoves().then(
+        (done) => (done.length ? app.refresh() : undefined),
+        (e: unknown) => log.warn(`clearing up after moves stopped partway failed: ${errorText(e)}`),
+      );
+    },
     HOUSEKEEPING_FIRST_MS,
     HOUSEKEEPING_EVERY_MS,
   );

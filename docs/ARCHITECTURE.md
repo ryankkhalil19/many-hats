@@ -17,6 +17,7 @@ extension.ts      composition root: builds everything, wires it to the editor
 ui/               VS Code surfaces: commands, status bar, quick picks, the sidebar provider
 services/         use cases: accounts, sessions, routing (pick), scanner, config linking,
                   launcher install, health checks, diagnostics, housekeeping
+cli/              the command line for scripts: the services without an editor (Node only)
 state/            Many Hats' own records in ~/.many-hats
 claude/           the only code that knows Claude Code's private files and CLI
 platform/         the only OS-specific code (macOS: ps, Keychain)
@@ -32,19 +33,23 @@ uninstall/        the uninstall hook (plain Node)
 
 ## Data: `~/.many-hats`
 
-| Path                              | What                                                                                                                                         | Written by                          |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `accounts/<name>/`                | An extra account's `CLAUDE_CONFIG_DIR`. Shared entries of `~/.claude` are symlinked in; `.claude.json` (identity) and caches stay per login. | `AccountStore`, `ConfigSync`        |
-| `accounts/<name>/.many-hats.json` | The email the account should sign in as.                                                                                                     | `AccountStore`                      |
-| `assignments/<session id>`        | `<account> <source> <ISO time>`: the account a session belongs to. Source: `observed`, `moved` or `copied`.                                  | `Assignments`; read by the launcher |
-| `picks/<sha256(key)>.json`        | The account new tabs start on, per window.                                                                                                   | `Picks`                             |
-| `next/<extension host pid>`       | A one-shot account for the next tab a window opens.                                                                                          | `NextTab`; claimed by the launcher  |
-| `archive/<session id>`            | The sidebar's archive.                                                                                                                       | `Archive`                           |
-| `bin/launcher`                    | The process wrapper.                                                                                                                         | `installLauncher`                   |
-| `logs/launcher.log`               | One line per Claude start: session, account, why. Rotated at 256 KiB.                                                                        | the launcher                        |
-| `backups/`                        | File versions a sync set aside.                                                                                                              | `ConfigSync`                        |
-| `locks/usage-<name>`              | A window refreshing an account's usage, so no two windows do it at once.                                                                     | `UsageRefresher`                    |
-| `VERSION`                         | The data layout's version. A newer one is never touched.                                                                                     | `ensureLayout`                      |
+| Path                                    | What                                                                                                                                         | Written by                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `accounts/<name>/`                      | An extra account's `CLAUDE_CONFIG_DIR`. Shared entries of `~/.claude` are symlinked in; `.claude.json` (identity) and caches stay per login. | `AccountStore`, `ConfigSync`        |
+| `accounts/<name>/.many-hats.json`       | The email the account should sign in as.                                                                                                     | `AccountStore`                      |
+| `assignments/<session id>`              | `<account> <source> <ISO time>`: the account a session belongs to. Source: `observed`, `moved` or `copied`.                                  | `Assignments`; read by the launcher |
+| `picks/<sha256(key)>.json`              | The account new tabs start on, per window.                                                                                                   | `Picks`                             |
+| `next/<extension host pid>`             | A one-shot account for the next tab a window opens.                                                                                          | `NextTab`; claimed by the launcher  |
+| `archive/<session id>`                  | The sidebar's archive.                                                                                                                       | `Archive`                           |
+| `bin/launcher`                          | The process wrapper.                                                                                                                         | `installLauncher`                   |
+| `bin/many-hats`, `bin/many-hats-cli.js` | The [command line](#the-command-line) and the script it runs with the editor's own Node.                                                     | `installCli`                        |
+| `moves/<copy id>.json`                  | A move as a copy in progress, until it's done or undone ([Moving a session](#moving-a-session)).                                             | `MoveJournal`                       |
+| `failed-copies/<copy id>/`              | A copy Claude Code made for the wrong login, kept for a bug report; the newest two.                                                          | `SessionService`                    |
+| `logs/launcher.log`                     | One line per Claude start: session, account, why. Rotated at 256 KiB.                                                                        | the launcher                        |
+| `logs/cli.log`                          | What the command line did. Rotated at 1 MiB.                                                                                                 | the command line                    |
+| `backups/`                              | File versions a sync set aside.                                                                                                              | `ConfigSync`                        |
+| `locks/usage-<name>`                    | A window refreshing an account's usage, so no two windows do it at once.                                                                     | `UsageRefresher`                    |
+| `VERSION`                               | The data layout's version. A newer one is never touched.                                                                                     | `ensureLayout`                      |
 
 ### Invariants
 
@@ -194,15 +199,38 @@ Claude Code saves the login a session began on in its transcript, as a `session-
   3. The copy is thrown away, and nothing changes, unless all of these hold, in this order:
      - the original is still closed, and its size and modification time are what they were before the copy, so no tab anywhere wrote to it meanwhile;
      - it has a compaction if the original has one, and at least as many of the model's replies and user lines since the last compaction (`conversationCount`). A copy starts at that compaction and may have more, since a compaction keeps recent messages. Forks of 12 real transcripts (branched, compacted and plain) all held this;
-     - its latest owner record is the account's login, so it can't be refused there in turn.
+     - its latest owner record is the account's login, so it can't be refused there in turn. A copy that fails only this check is kept in `failed-copies/<copy id>/` instead of the Trash, out of Claude Code's folders so it isn't listed, and the log says what it held: its owner records as account names, its first record types, how many Remote Control records it has, the sessions open then with its original's ID or name, and what Claude Code printed, with the session's name left out. Claude Code 2.1.353 made such copies for one session in VS Code (2026-12-19 and 2026-12-21), but not when the same command ran from a terminal, so this is kept to find out why. The newest two are kept. Their messages aren't logged, and a name Claude Code was given shortened is left out as well (`transcriptShape` in `claude/transcripts.ts` reads the whole copy, however large, a MiB at a time). An account is named by its login's email, with its own name added when another account has the same email (`shownAccount`).
   4. The original's transcript goes to the Trash, so the session isn't listed twice. Its folder (long tool outputs the copy reads, subagent transcripts), file history and other session data stay where they are: the copy points into that folder, and an original put back from the Trash is whole again.
   5. An archived original's copy is archived too, and the original's assignment goes. When the original was compacted, the move says its earlier messages are only in the Trash now.
 
-  If the Trash refuses the original, the copy is kept and the move says the original is still there.
+  If the Trash refuses the original, the copy is kept and the move says the original is still there. The command line throws the copy away instead, so a script never leaves a session listed twice.
+
+  The move is recorded in `moves/<copy id>.json` from before step 2 until it's done or undone: the process moving it (its pid and start time, `Platform.processStart`), and the copy's size and time once it's made (`MoveJournal`). A process stopped partway (a window closed, a script killed) leaves the record, and `SessionService.recoverMoves` acts on it at housekeeping and before each move from the command line. A record whose process still runs, however long ago it began (a Mac that slept), is never touched. One whose copy wasn't recorded yet waits six minutes (`RECOVER_AFTER_MS`), since the Claude Code run making the copy can outlive the process that started it. Then:
+  - original still there: the move didn't happen, so the copy goes to the Trash. It stays, with the original, if someone used it: it's open, it changed after it was made, or, made but not yet recorded, it was written after Claude Code's run must have ended. Any project folder the copy may be in counts. Recovery never deletes: a copy the Trash refuses keeps its record, for the next try;
+  - original gone and the copy made: step 5 is done;
+  - original gone and no copy made: nothing to do.
+
+  Folders that can't be read are errors, never taken for files that are gone. A move of the same session is refused while another process's record of one is live, or in those six minutes. Two processes that start one together both write their record and then look for the other's, so at most one goes on, and the mover checks its record is still there before it makes the copy its own and again just before the Trash. A stop asked for (an `AbortSignal`, SIGTERM on the command line) undoes the move at the next step, up to the Trash. Claude Code's run is stopped with SIGTERM, then SIGKILL 10 s later, and the copy is thrown away only once that run has exited (`run` in `infra/exec.ts`), so nothing it writes as it stops is left behind. A copy that the Trash refuses while it's being thrown away right after it was made is deleted: it has nothing its original lacks. When even that fails, the move says so, and its record stays for `recoverMoves`.
 
 - **To another login that isn't signed in:** nothing moves. The copy needs that account's login to own it, so Many Hats asks to sign in first.
 
 What a copy can't keep: its session ID (a Remote Control link, or anything else naming the old ID, needs the new one), and messages before the last compaction, which stay in the original, in the Trash. The bulk move does the same per session: open ones that need a copy are left and named, copies run one at a time with a progress bar that can stop between sessions, and the rest are assigned. "Move Claude Code Tab to Account…" lists open tabs, so for one that needs a copy it says to close it and move it from the sidebar, or offers Copy instead. A session outside this window's folders that needs a copy isn't moved: the copy runs in the session's folder.
+
+## The command line
+
+Scripts move sessions with `~/.many-hats/bin/many-hats`, through the same `SessionService` and `moveKind` as the sidebar:
+
+```
+many-hats move <session id> <account> <folder>   # exit 0: {"ok":true,"kind":"moved"|"copied","oldId":…,"newId":…}
+many-hats owner <session id> [folder]            # the account its owner login is, and the one it's assigned to
+many-hats refused <session id> [folder]          # whether its latest reply is Claude Code's refusal
+many-hats version
+```
+
+- **Where it comes from.** Every window writes `bin/many-hats-cli.js` (the bundled `src/cli/main.ts`, its version on its first line) and `bin/many-hats`, a shell script that runs it with the editor's own executable as Node (`ELECTRON_RUN_AS_NODE=1`), so it needs no Node of its own and no editor running (`installCli`). An older Many Hats never replaces a newer one's that works, and two editors at the same version leave each other's. One that doesn't work (a script missing or of another version, a shell script that can't run, an editor that's gone) is replaced by any Many Hats.
+- **What a move does.** It refuses what the sidebar would refuse, and also an account that isn't signed in, even when the session would only be reassigned. A move to another login runs `replaceSession` with `undoIfKept`, so on any failure or refusal nothing changed. Every result is one line of JSON on stdout; exit 1 means refused or failed, 2 a command line that isn't one of these.
+- **Without an editor.** The Trash is macOS' `/usr/bin/trash` (macOS 15 and later), checked afterwards: on an older macOS a move to another login is refused, with nothing changed. Claude Code's CLI is `$MANY_HATS_CLAUDE`, else the one in the newest Claude Code extension of any editor, else a usual install. There are no tabs: `scanner.running()` is empty, and the records of open sessions in every account's folder decide whether a session is open.
+- **Stopping.** SIGTERM, SIGINT and SIGHUP abort the move (`ReplaceOptions.signal`), which is undone once Claude Code's run has exited: allow at least 15 s between SIGTERM and SIGKILL. A kill that can't be caught leaves the move's record for `recoverMoves`. When that kill came after the original went to the Trash, the next `move` of that session finishes it and prints what the killed one would have, with `"recovered":true`.
 
 ## Refused sessions
 

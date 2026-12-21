@@ -7,6 +7,7 @@
 !LICENSE
 !dist/extension.js
 !dist/uninstall.js
+!dist/cli.js
 !dist/webview.js
 !dist/sidebar.css
 !dist/launcher.sh

@@ -35,6 +35,11 @@ export interface Platform {
   processEnv(pid: number): Promise<ProcessEnv | undefined>;
   forgetEnv(pid: number): void;
   pruneEnvCache(alive: ReadonlySet<number>): void;
+  /**
+   * When a process started, as the system prints it, or undefined when there's no such process.
+   * With its pid, it tells a process apart from a later one given the same pid.
+   */
+  processStart(pid: number): Promise<string | undefined>;
   /** How many Claude processes, in any window or terminal, run on this config folder. */
   processesUsing(configDir: string): Promise<number>;
   /** Delete a config folder's stored login (the Keychain entry on macOS): a backstop after `claude auth logout`. */

@@ -31,7 +31,8 @@ const NODE = [
 ];
 const layer = (...names) =>
   names.map((n) => ({
-    group: [`**/${n}`, `**/${n}/**`],
+    // cli/ is a folder only: claude/cli.ts isn't part of it.
+    group: n === 'cli' ? ['**/cli/**'] : [`**/${n}`, `**/${n}/**`],
     message: `Not allowed in this layer: ${n}/ (see docs/ARCHITECTURE.md).`,
   }));
 
@@ -65,36 +66,41 @@ export default tseslint.config(
     files: ['src/core/**/*.ts'],
     rules: restrict(
       ['vscode', ...NODE],
-      layer('infra', 'claude', 'platform', 'state', 'services', 'ui', 'webview'),
+      layer('infra', 'claude', 'platform', 'state', 'services', 'cli', 'ui', 'webview'),
     ),
   },
   {
     files: ['src/infra/**/*.ts'],
-    rules: restrict(['vscode'], layer('claude', 'platform', 'state', 'services', 'ui', 'webview')),
+    rules: restrict(['vscode'], layer('claude', 'platform', 'state', 'services', 'cli', 'ui', 'webview')),
   },
   {
     files: ['src/claude/**/*.ts', 'src/platform/**/*.ts'],
-    rules: restrict(['vscode'], layer('state', 'services', 'ui', 'webview')),
+    rules: restrict(['vscode'], layer('state', 'services', 'cli', 'ui', 'webview')),
   },
-  { files: ['src/state/**/*.ts'], rules: restrict(['vscode'], layer('services', 'ui', 'webview')) },
-  { files: ['src/services/**/*.ts'], rules: restrict(['vscode'], layer('ui', 'webview')) },
+  {
+    files: ['src/state/**/*.ts'],
+    rules: restrict(['vscode'], layer('services', 'cli', 'ui', 'webview')),
+  },
+  { files: ['src/services/**/*.ts'], rules: restrict(['vscode'], layer('cli', 'ui', 'webview')) },
+  // The command line for scripts: the services without an editor.
+  { files: ['src/cli/**/*.ts'], rules: restrict(['vscode'], layer('ui', 'webview')) },
   {
     files: ['src/shared/**/*.ts'],
     rules: restrict(
       ['vscode', ...NODE],
-      layer('core', 'infra', 'claude', 'platform', 'state', 'services', 'ui', 'webview'),
+      layer('core', 'infra', 'claude', 'platform', 'state', 'services', 'cli', 'ui', 'webview'),
     ),
   },
   {
     files: ['src/webview/**/*.ts'],
     rules: restrict(
       ['vscode', ...NODE],
-      layer('core', 'infra', 'claude', 'platform', 'state', 'services', 'ui'),
+      layer('core', 'infra', 'claude', 'platform', 'state', 'services', 'cli', 'ui'),
     ),
   },
   {
     files: ['src/uninstall/**/*.ts'],
-    rules: { ...restrict(['vscode'], layer('services', 'ui', 'webview')), 'no-console': 'off' },
+    rules: { ...restrict(['vscode'], layer('services', 'cli', 'ui', 'webview')), 'no-console': 'off' },
   },
   {
     files: ['test/**/*.ts'],

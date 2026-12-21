@@ -20,6 +20,7 @@ const ALLOWED = [
   'extension/LICENSE.txt',
   'extension/dist/extension.js',
   'extension/dist/uninstall.js',
+  'extension/dist/cli.js',
   'extension/dist/webview.js',
   'extension/dist/sidebar.css',
   'extension/dist/launcher.sh',

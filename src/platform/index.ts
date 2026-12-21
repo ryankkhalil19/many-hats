@@ -16,6 +16,9 @@ class UnsupportedPlatform implements Platform {
   }
   forgetEnv(): void {}
   pruneEnvCache(): void {}
+  processStart(): Promise<string | undefined> {
+    return Promise.resolve(undefined);
+  }
   processesUsing(): Promise<number> {
     return Promise.resolve(0);
   }

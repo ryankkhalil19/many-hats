@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds dist/: the extension, the uninstall hook and the sidebar webview, each bundled by esbuild
+// Builds dist/: the extension, the uninstall hook, the command line and the sidebar webview, each bundled by esbuild
 // with no runtime dependencies, plus the launcher and the stylesheet.
 //
 //   node scripts/build.mjs [--production] [--watch] [--integration]
@@ -11,6 +11,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const production = process.argv.includes('--production');
 const watch = process.argv.includes('--watch');
 const integration = process.argv.includes('--integration');
+const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 /** @type {esbuild.BuildOptions} */
 const node = {
@@ -37,6 +38,16 @@ const builds = [
     ...node,
     entryPoints: [path.join(root, 'src/uninstall/index.ts')],
     outfile: path.join(root, 'dist/uninstall.js'),
+  },
+  {
+    // The command line for scripts: installed to ~/.many-hats/bin, so its source map stays inline.
+    ...node,
+    sourcemap: production ? false : 'inline',
+    entryPoints: [path.join(root, 'src/cli/main.ts')],
+    outfile: path.join(root, 'dist/cli.js'),
+    define: { MANY_HATS_VERSION: JSON.stringify(version) },
+    // Its version, which the installer checks against the shell script that runs it.
+    banner: { js: `// many-hats-cli ${version}` },
   },
   {
     bundle: true,

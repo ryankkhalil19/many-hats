@@ -336,6 +336,12 @@ export function conversationCount(file: string): ConversationCount {
       out.compacted = true;
     }
   };
+  eachLine(file, count);
+  return out;
+}
+
+/** Every line of a file, read a MiB at a time, so a transcript of any size fits. */
+function eachLine(file: string, fn: (line: string) => void): void {
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.allocUnsafe(CHUNK);
@@ -351,13 +357,40 @@ export function conversationCount(file: string): ConversationCount {
         carry = Buffer.from(data);
         continue;
       }
-      for (const line of data.toString('utf8', 0, last).split('\n')) count(line);
+      for (const line of data.toString('utf8', 0, last).split('\n')) fn(line);
       carry = Buffer.from(data.subarray(last + 1));
     }
-    if (carry.length) count(carry.toString('utf8'));
+    if (carry.length) fn(carry.toString('utf8'));
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/** How a transcript is made up, without its messages: for a bug report. */
+export interface TranscriptShape {
+  /** Its first few records' types; a system record's as system/<subtype>. */
+  head: string[];
+  /** The account UUID of each owner record, in order. */
+  owners: string[];
+  /** How many Remote Control records it has. */
+  bridges: number;
+}
+
+/** A transcript's shape (TranscriptShape), from the whole of it however large. */
+export function transcriptShape(file: string, headLength = 8): TranscriptShape {
+  const out: TranscriptShape = { head: [], owners: [], bridges: 0 };
+  eachLine(file, (line) => {
+    if (!line.trim()) return;
+    const type = firstType(line);
+    if (out.head.length < headLength) {
+      const subtype = type === 'system' && line.length <= MAX_FACT_LINE ? record(line)?.subtype : undefined;
+      out.head.push(type === 'system' && typeof subtype === 'string' ? `system/${subtype}` : (type ?? '?'));
+    }
+    if (type === 'bridge-session') out.bridges++;
+    if (type !== 'session-owner' || line.length > MAX_FACT_LINE) return;
+    const uuid = record(line)?.accountUuid;
+    out.owners.push(typeof uuid === 'string' ? uuid.toLowerCase() : '');
+  });
   return out;
 }
 

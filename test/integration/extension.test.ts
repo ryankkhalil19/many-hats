@@ -4,6 +4,7 @@
  * Code tabs and check, in the launcher's own log, which account each one started on.
  */
 import * as assert from 'node:assert/strict';
+import * as cp from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -107,6 +108,12 @@ suite('Many Hats in a real editor', () => {
     assert.ok(fs.statSync(layout.root).isDirectory());
     assert.equal(fs.statSync(layout.root).mode & 0o777, 0o700);
     assert.equal(fs.statSync(layout.launcher).mode & 0o777, 0o755);
+    // The command line, run by this editor's own Node, outside it, as a script would.
+    const out = cp.execFileSync(layout.cli, ['version'], {
+      env: { PATH: '/usr/bin:/bin', MANY_HATS_HOME: layout.home },
+      encoding: 'utf8',
+    });
+    assert.deepEqual(JSON.parse(out), { ok: true, version: api.app.version });
     const commands = await vscode.commands.getCommands(true);
     for (const c of COMMANDS) assert.ok(commands.includes(c), c);
     assert.equal(

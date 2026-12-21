@@ -72,6 +72,16 @@ The Command Palette, under "Many Hats":
 | Collect Diagnostics                                  | Copies a report for a bug report. It contains no emails, tokens or account names.               |
 | Remove All Accounts and Data…                        | Signs out and removes every extra account, before you uninstall.                                |
 
+### Command line, for scripts
+
+Many Hats installs a command line at `~/.many-hats/bin/many-hats`, for scripts that move sessions between accounts. It moves a session exactly as the sidebar does, and needs no editor running:
+
+```sh
+~/.many-hats/bin/many-hats move <session id> <account> <folder>
+```
+
+It prints one line of JSON. Exit status 0 means it was moved: `{"ok":true,"kind":"moved"|"copied","oldId":"…","newId":"…"}`. A session moved to another login is copied, so it has a new ID. Anything else exits non-zero with `{"ok":false,"reason":"…"}`, and nothing changed. That covers a session that's open, an account that isn't signed in, and a move stopped with SIGTERM. `owner <session id> [folder]` and `refused <session id> [folder]` only read. Its log is `~/.many-hats/logs/cli.log`.
+
 ## Privacy and security
 
 **What Many Hats never does:**

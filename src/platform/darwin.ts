@@ -80,6 +80,18 @@ export class DarwinPlatform implements Platform {
     for (const pid of this.envCache.keys()) if (!alive.has(pid)) this.envCache.delete(pid);
   }
 
+  async processStart(pid: number): Promise<string | undefined> {
+    try {
+      // The same text in every process that asks: a fixed locale and time zone.
+      const out = await this.run('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+        env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', TZ: 'UTC' },
+      });
+      return out.trim() || undefined;
+    } catch {
+      return undefined; // no such process
+    }
+  }
+
   async processesUsing(configDir: string): Promise<number> {
     const table = await this.run('ps', ['-A', '-o', 'pid=,comm=']);
     const target = path.resolve(configDir);
