@@ -117,11 +117,14 @@ test('DarwinPlatform: this window’s claude processes, each environment read on
 });
 
 test('when a process started: the same text from any process that asks, nothing for one that isn’t running', async () => {
-  const real = new DarwinPlatform(run);
-  const mine = await real.processStart(process.pid);
-  assert.match(mine ?? '', /^\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}$/);
-  assert.equal(await real.processStart(process.pid), mine);
-  assert.equal(await real.processStart(99_999_999), undefined);
+  // With macOS' own ps: others differ (Alpine's has no lstart).
+  if (process.platform === 'darwin') {
+    const real = new DarwinPlatform(run);
+    const mine = await real.processStart(process.pid);
+    assert.match(mine ?? '', /^\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}$/);
+    assert.equal(await real.processStart(process.pid), mine);
+    assert.equal(await real.processStart(99_999_999), undefined);
+  }
   const calls: [string, readonly string[], NodeJS.ProcessEnv | undefined][] = [];
   const fake = new DarwinPlatform(
     (file, args, o) => (calls.push([file, args, o?.env]), Promise.resolve(' \n')),
