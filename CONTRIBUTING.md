@@ -1,10 +1,10 @@
 # Contributing to Many Hats
 
-Thanks for helping. Bug reports, fixes, a Linux port and translations are all welcome.
+Thanks for helping. Bug reports, fixes, native Windows support and translations are all welcome. Issues labelled [good first issue](https://github.com/ryankkhalil19/many-hats/labels/good%20first%20issue) are a good place to start.
 
 ## Set up
 
-You need macOS, Node 24 (`.nvmrc`) and VS Code or another editor based on it.
+You need macOS or Linux, Node 24 (`.nvmrc`) and VS Code or another editor based on it.
 
 ```bash
 nvm use
@@ -27,7 +27,7 @@ Open the folder in your editor and press **F5** ("Run Many Hats"). A second edit
 CI also runs:
 
 - `npm run shellcheck`: the launcher (`brew install shellcheck`);
-- `npm run package`: one `.vsix` per Mac target, checked against a file allowlist and a size budget;
+- `npm run package`: one `.vsix` per target, checked against a file allowlist and a size budget;
 - `npm run test:webview`: the sidebar in headless Chrome, with real clicks and keys, against `tools/preview` (needs Google Chrome);
 - `npm run test:integration`: Many Hats alone in VS Code 1.96, the oldest version it supports, with Claude Code turned off.
 
@@ -48,7 +48,7 @@ ui → services → state, claude, platform, infra → core
 
 - Only `src/ui` and `src/extension.ts` use the editor API.
 - `src/claude` is the only code that knows Claude Code's private files.
-- `src/platform` is the only OS-specific code.
+- `src/platform` is where processes and logins differ by system. The Trash (`src/infra/linuxTrash.ts`) and editors' settings folders (`src/uninstall/editors.ts`) differ too.
 
 Lint enforces this.
 

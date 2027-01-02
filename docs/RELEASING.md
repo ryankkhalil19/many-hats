@@ -50,7 +50,7 @@ Until a store's variable is `true`, releases go to GitHub Releases only.
    git tag v1.0.1
    git push origin main v1.0.1
    ```
-5. **Watch it publish.** The **Release** workflow builds and tests, packages one `.vsix` per Mac target, and records checksums and build provenance. Its `release` environment then:
+5. **Watch it publish.** The **Release** workflow builds and tests, packages one `.vsix` per target, and records checksums and build provenance. Its `release` environment then:
    - creates the GitHub Release with the packages;
    - publishes them to each store, one package at a time (`scripts/publish-store.mjs`). A store's step passes only once that store serves every package. A package still missing halfway through the 15-minute wait is published once more.
 6. **Check the listings.** Install from each store in a fresh editor profile.

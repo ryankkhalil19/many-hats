@@ -1,16 +1,18 @@
-# Many Hats
+# Many Hats: multiple accounts for Claude Code
 
 ![Many Hats for Claude Code: each tab on its own account, side by side in one window](docs/images/header.png)
 
 [![CI](https://github.com/ryankkhalil19/many-hats/actions/workflows/ci.yml/badge.svg)](https://github.com/ryankkhalil19/many-hats/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6366F1.svg)](LICENSE)
 
-**Run each Claude Code tab on its own Claude account, side by side in one window.**
+**Use your work, personal and client Claude Code accounts side by side, in one VS Code or Cursor window.**
 
-Maybe you have a work account and a personal one, or one account per client. Claude Code is signed in to one account at a time. With Many Hats, every tab in the same window can use a different account at once:
+The Claude Code extension is signed in to one account at a time. So client work lands on your personal plan, or you sign out and in again all day. With Many Hats, each tab runs on its own account at the same time:
 
 - each tab uses its own account's login, plan and usage limits;
 - your conversations, settings, `CLAUDE.md`, skills, plugins and memory are shared by all of them.
+
+**Install:** [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ryankkhalil19.many-hats) · [Open VSX](https://open-vsx.org/extension/ryankkhalil19/many-hats) (Cursor, Windsurf, VSCodium) · macOS, Linux and WSL · free and open source
 
 <table>
   <tr>
@@ -25,14 +27,17 @@ Maybe you have a work account and a personal one, or one account per client. Cla
 - **Sessions remember their account.** A conversation reopens on the account it belongs to, whether you restore it after a reload, open it from history or open it in another window.
 - **Every account at a glance.** The sidebar shows each account's plan and usage windows (5-hour, weekly, per model), and when each one resets. While it's open, the figures stay current: Many Hats has Claude Code check each account every 15 minutes, and ↻ checks right away. Minimize a card to one line of usage when you only need the numbers.
 - **Your sessions, grouped by account.** Search, open, rename, archive, delete, copy a session to another account, or move it to one.
-- **Many sessions at once.** Check sessions (⌘-click, ⇧-click for a range, or an account's checkbox for all of its sessions), then open, archive, copy, move or delete them together. Many Hats asks once and skips any that are open when deleting.
+- **Many sessions at once.** Check sessions (⌘-click or Ctrl-click, ⇧-click for a range, or an account's checkbox for all of its sessions), then open, archive, copy, move or delete them together. Many Hats asks once and skips any that are open when deleting.
 - **Safe by design.**
   - Many Hats never reads or stores your login tokens. Each account signs in through Claude Code's own `claude auth login`.
   - Many Hats itself makes no network calls and has no telemetry. To refresh an account's usage, it runs Claude Code's own `/usage` for that account (with your hooks and MCP servers off and no session saved), and Claude Code fetches the figures with that account's login.
 
 ## Requirements
 
-- macOS (Apple silicon or Intel).
+- macOS (Apple silicon or Intel), or Linux (x64 or arm64).
+  - Linux support is new in 1.8. It's tested on Ubuntu with the real Claude Code extension.
+  - WSL, Remote-SSH and dev containers use the same Linux version, installed on the remote side. They haven't been tested one by one yet: if something's off, please [open an issue](https://github.com/ryankkhalil19/many-hats/issues).
+  - Windows without WSL isn't supported.
 - An editor based on VS Code: VS Code, Cursor, Windsurf, VSCodium or another.
 - The [Claude Code extension](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code).
 
@@ -54,6 +59,30 @@ Your existing Claude Code login is the **default** account. To make new tabs in 
 - **Copying a session.** Claude Code makes the copy with its own fork, run on the account you pick. The copy is a session of its own next to the original, with a new ID, the name you give it, and that account as its owner.
 
 The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## How it compares
+
+There are several ways to use more than one Claude Code account in VS Code, and Many Hats isn't the best for everyone. From each project's own documentation, January 2027:
+
+|                                       | Many Hats                  | [Account Switcher][as] | [Multi-Account Switcher][mas]      | [`CLAUDE_CONFIG_DIR`][env] by hand |
+| ------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- | ---------------------------------- |
+| Two accounts in one window            | Yes, per tab               | Yes, per new chat      | Experimental; per window otherwise | No: one per editor instance        |
+| Conversations shared between accounts | Always                     | No, kept apart         | Optional                           | No, unless you link the folders    |
+| Move a conversation to an account     | Move or copy, many at once | No                     | Continue a copy in another account | By hand                            |
+| Every account's usage in the sidebar  | Yes                        | No                     | Yes                                | No                                 |
+| Account chosen by folder or repo      | Remembered per window      | Yes, by folder         | Yes, by repository, with rules     | By hand                            |
+| Switches by itself at a usage limit   | No, by design              | No                     | Yes, if you turn it on             | No                                 |
+| Windows without WSL                   | No                         | Partly                 | Yes, except per-chat accounts      | Yes                                |
+| API keys, Bedrock, Vertex             | No                         | No                     | Yes                                | Yes                                |
+
+- **Pick Many Hats** to keep several accounts open in one window and see all their sessions in one list.
+- **Pick another** if your accounts' histories must stay separate (Account Switcher), or you use native Windows or API keys (Multi-Account Switcher).
+
+Something wrong or out of date here? [Open an issue](https://github.com/ryankkhalil19/many-hats/issues) and it gets fixed.
+
+[as]: https://marketplace.visualstudio.com/items?itemName=faisalsannan.account-switcher-for-claude-code
+[mas]: https://marketplace.visualstudio.com/items?itemName=kahuecosta.claude-code-multi-account
+[env]: https://github.com/ryankkhalil19/many-hats/blob/main/docs/guides/work-and-personal-accounts.md
 
 ## Commands
 
@@ -105,6 +134,16 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
+**Can I use two Claude Code accounts at the same time in VS Code?**
+
+- Yes. Claude Code keeps one login per config folder, so two tabs can run on two accounts if each starts with its own folder. Many Hats does that for you.
+- To do it by hand, in a terminal or in VS Code, see [the guide](docs/guides/work-and-personal-accounts.md).
+
+**Is that allowed?**
+
+- Anthropic's documentation describes running [multiple accounts side by side](https://code.claude.com/docs/en/env-vars) with `CLAUDE_CONFIG_DIR`, which is what Many Hats sets.
+- Its terms still apply to each account: don't share a login, and don't use extra accounts to get around a restriction. Your employer or client may have rules of its own.
+
 **Does Many Hats give me more usage?**
 
 - No. Each account has its own plan and limits, exactly as if you signed in to it alone.
@@ -144,10 +183,14 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Many Hats shows a notice for that session, naming the account it began on. **Move Back** puts it back there, where it continues.
 - To keep working on the account it's on now instead, use "Continue in a copy" in its tab, or Copy to account, then archive or delete the original. Sessions moved with this version or later move as copies and aren't refused.
 
-**Why only macOS?**
+**Where are logins kept?**
 
-- Many Hats reads process environments and keeps logins in the macOS Keychain.
-- A Linux port needs only one small adapter (`src/platform`). Contributions are welcome.
+- Where Claude Code keeps them: the macOS Keychain, or `.credentials.json` in the account's own folder on Linux. Many Hats doesn't read either.
+
+**Does it work on Windows?**
+
+- In WSL it should: open your folder in WSL, then install Many Hats and Claude Code there. It uses the Linux version.
+- Not without WSL. Many Hats starts each tab through a shell script that becomes Claude Code, and Windows has no equivalent.
 
 **What if a Claude Code update changes something Many Hats relies on?**
 

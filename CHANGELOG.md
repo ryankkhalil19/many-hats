@@ -4,6 +4,16 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- **Linux.** Many Hats now runs on Linux, x64 and arm64, glibc and Alpine, with everything it does on macOS. It's tested on Ubuntu with the real Claude Code extension. WSL, Remote-SSH and dev containers use the same version, installed on the remote side. Deleted sessions and accounts go to the desktop's Trash (`~/.local/share/Trash`), in a remote window too.
+- **A guide to [running work and personal accounts side by side](docs/guides/work-and-personal-accounts.md)**, with Many Hats or by hand, and a comparison with other ways to do it in the README.
+
+### Changed
+
+- The extension is now listed as "Many Hats: Multiple Accounts for Claude Code".
+- The sidebar's key hints are for the computer you're on: ⌘ on a Mac, Ctrl and Del elsewhere.
+
 ## [1.6.1] - 2026-12-21
 
 ### Added

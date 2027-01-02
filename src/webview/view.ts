@@ -2,6 +2,7 @@
  * The sidebar's markup, as pure functions of the state and the UI's own choices (collapsed
  * sections, filter, search, hidden limits). No DOM here, so it's tested under Node.
  */
+import { SELECT_ALL_KEY } from './keys';
 import { I } from './icons';
 import { groupCheck, sessionsText } from './checks';
 import { agoLong, ago, avatarLetter, esc, highlight, hue, labelOf, resetText } from './format';
@@ -311,7 +312,7 @@ function group(
   const all = g.items.length === 1 ? 'its session' : `all ${g.items.length} sessions`;
   const check = `<button class="icon-btn group-check" role="checkbox" aria-checked="${{ none: 'false', some: 'mixed', all: 'true' }[checked]}"
         data-act="checkGroup" data-group="${esc(g.name ?? '')}" data-key="${esc(`check:${key}`)}"
-        title="${checked === 'all' ? 'Unselect' : 'Select'} ${all}${g.name === null ? '' : ` on ${esc(label)}`} (⌘A)"
+        title="${checked === 'all' ? 'Unselect' : 'Select'} ${all}${g.name === null ? '' : ` on ${esc(label)}`} (${SELECT_ALL_KEY})"
         aria-label="Select ${all} ${g.name === null ? 'not linked to an account' : `on ${esc(label)}`}"><span class="box ${checked}">${checked === 'some' ? I.dash : I.tick}</span></button>`;
   return `<div class="group${open ? '' : ' collapsed'}" role="listitem">
       <div class="group-head" role="button" tabindex="-1" aria-expanded="${open}" data-act="toggle" data-toggle="${esc(key)}" data-key="${esc(key)}" title="${esc(tip)}">

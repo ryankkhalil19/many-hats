@@ -8,7 +8,7 @@ Include:
 
 - what you found and its impact;
 - steps to reproduce;
-- the Many Hats, editor and macOS versions ("Many Hats: Collect Diagnostics" gives you these without personal data).
+- the Many Hats, editor and operating system versions ("Many Hats: Collect Diagnostics" gives you these without personal data).
 
 You'll get a reply within 7 days. A fix ships as a patch release, and the advisory is published once users have had time to update.
 

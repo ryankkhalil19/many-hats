@@ -2,6 +2,7 @@
  * What the sidebar's two pop-up menus offer, as pure functions of the state. No DOM here, so it's
  * tested under Node. menu.ts shows the items; actions.ts supplies what they do.
  */
+import { DELETE_KEY } from './keys';
 import { I } from './icons';
 import { sessionsText } from './checks';
 import { labelOf } from './format';
@@ -72,7 +73,7 @@ export function sessionMenuItems(state: SidebarState, s: SessionView, act: MenuA
     {
       label: s.running ? 'Delete (close it first)' : 'Delete…',
       icon: I.trash,
-      kbd: '⌘⌫',
+      kbd: DELETE_KEY,
       danger: true,
       disabled: Boolean(s.running),
       run: () => act.post({ type: 'delete', id }),
@@ -158,7 +159,7 @@ export function bulkMenuItems(
       : {
           label: `Delete ${sessionsText(n - open)}…`,
           icon: I.trash,
-          kbd: '⌘⌫',
+          kbd: DELETE_KEY,
           detail: open ? `${open} open: kept` : undefined,
           danger: true,
           run: () => act.bulk('delete'),
