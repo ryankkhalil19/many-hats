@@ -34,7 +34,8 @@ launch() {
     exec "$@"
   fi
   case "${1:-}" in */claude) shift ;; esac
-  for candidate in "${HOME:-}/.local/bin/claude" "${HOME:-}/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  for candidate in "${HOME:-}/.local/bin/claude" "${HOME:-}/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude \
+    /usr/bin/claude /home/linuxbrew/.linuxbrew/bin/claude; do
     if [ -x "$candidate" ]; then
       exec "$candidate" "$@"
     fi

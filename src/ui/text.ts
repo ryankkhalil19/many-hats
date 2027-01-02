@@ -58,7 +58,7 @@ export function removalDetail(
   const { conversations, windows, busy } = impact;
   const one = (n: number, singular: string, plural: string): string => (n === 1 ? singular : plural);
   return [
-    `This signs it out on this Mac and moves ${dir} to the Trash.`,
+    `This signs it out on this computer and moves ${dir} to the Trash.`,
     'Conversations, settings and CLAUDE.md live in ~/.claude and stay.',
     conversations
       ? `${count(conversations, 'conversation')} ${one(conversations, 'belongs', 'belong')} to it. ${one(conversations, 'It’ll', 'They’ll')} stop reopening on ${name} and start on the window’s account for new tabs.`

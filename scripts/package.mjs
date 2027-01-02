@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Packages one .vsix per macOS target with Microsoft's vsce (which runs the production build
+// Packages one .vsix per target with Microsoft's vsce (which runs the production build
 // first), then checks each package: exactly the allowlisted files, nothing over budget.
 // An odd minor version (0.9.x, 1.1.x) is a pre-release, as both stores recommend.
 //   node scripts/package.mjs            → out/packages/many-hats-<version>-<target>.vsix
@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const TARGETS = ['darwin-arm64', 'darwin-x64'];
+const TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'alpine-x64', 'alpine-arm64'];
 const MAX_BYTES = 256 * 1024;
 const ALLOWED = [
   '[Content_Types].xml',

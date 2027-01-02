@@ -7,7 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { compareVersions } from '../core/versions';
 import { readDirOrEmpty } from '../infra/fsx';
-import { EDITORS } from '../uninstall/editors';
+import { EDITORS, EDITOR_SERVERS } from '../uninstall/editors';
 
 /**
  * A background run shouldn't update Claude Code or send its analytics. MANY_HATS_BACKGROUND marks
@@ -42,6 +42,8 @@ export function findClaudeBinary(home: string, extensionPath?: string): string |
     path.join(home, '.claude', 'local', 'claude'),
     '/opt/homebrew/bin/claude',
     '/usr/local/bin/claude',
+    '/usr/bin/claude',
+    '/home/linuxbrew/.linuxbrew/bin/claude',
   ];
   return candidates.find((p): p is string => Boolean(p) && isExecutableFile(p as string));
 }
@@ -62,7 +64,7 @@ function isExecutableFile(p: string): boolean {
  */
 export function newestClaudeExtension(home: string): string | undefined {
   let best: { dir: string; version: string } | undefined;
-  for (const editor of Object.keys(EDITORS)) {
+  for (const editor of [...Object.keys(EDITORS), ...EDITOR_SERVERS]) {
     const root = path.join(home, editor, 'extensions');
     for (const name of readDirOrEmpty(root)) {
       const m = /^anthropic\.claude-code-(\d+\.\d+\.\d+)(?:-[a-z0-9-]+)?$/.exec(name);

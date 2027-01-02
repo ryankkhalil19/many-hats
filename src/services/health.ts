@@ -54,7 +54,13 @@ export function checkHealth(deps: HealthDeps): HealthCheck[] {
     checks.push({
       id: 'platform',
       level: 'error',
-      title: `Many Hats works on macOS only for now (this is ${platform.name}).`,
+      title: `Many Hats works on macOS and Linux (this is ${platform.name}).`,
+      ...(platform.name === 'win32'
+        ? {
+            detail:
+              'On Windows, it works in a WSL window: open your folder in WSL and install Many Hats there.',
+          }
+        : {}),
     });
     return checks;
   }

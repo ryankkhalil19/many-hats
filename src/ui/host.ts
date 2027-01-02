@@ -1,6 +1,7 @@
 /** The VS Code side of what the services need: Claude Code tabs, the Trash, Claude Code's settings. */
 import * as vscode from 'vscode';
 import { CLAUDE_EXTENSION_ID, OPEN_CLAUDE_TAB } from './text';
+import { linuxTrash } from '../cli/trash';
 import type { WrapperSetting } from '../services/health';
 import type { ClaudeTabs, Trash } from '../services/sessions';
 import { UserError, errorText } from '../core/errors';
@@ -43,11 +44,16 @@ export const claudeTabs: ClaudeTabs = {
   },
 };
 
-export const trash: Trash = {
+const editorTrash: Trash = {
   async trash(p: string): Promise<void> {
     await vscode.workspace.fs.delete(vscode.Uri.file(p), { recursive: true, useTrash: true });
   },
 };
+
+/** The Trash: the editor's, except on Linux, where a remote window has none (infra/linuxTrash.ts). */
+export function trashFor(home: string): Trash {
+  return process.platform === 'linux' ? linuxTrash(home, process.env) : editorTrash;
+}
 
 const WRAPPER_SECTION = 'claudeCode';
 const WRAPPER_KEY = 'claudeProcessWrapper';

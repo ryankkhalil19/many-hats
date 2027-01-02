@@ -22,7 +22,7 @@ import { MovedLog } from '../state/moved';
 import { MoveJournal } from '../state/moves';
 import { runCommand, type CliResult } from './commands';
 import { fileLogger } from './log';
-import { commandTrash } from './trash';
+import { systemTrash } from './trash';
 
 declare const MANY_HATS_VERSION: string;
 
@@ -82,8 +82,8 @@ async function main(argv: readonly string[]): Promise<CliResult> {
       failedCopiesDir: layout.failedCopiesDir,
       moved,
       platform: platformFor(process.platform, run),
-      // MANY_HATS_TRASH exists for tests: a stand-in for macOS' trash command.
-      trash: process.env.MANY_HATS_TRASH ? commandTrash(run, process.env.MANY_HATS_TRASH) : commandTrash(run),
+      // MANY_HATS_TRASH exists for tests: a command that stands in for the system's Trash.
+      trash: systemTrash(process.platform, run, home, process.env.MANY_HATS_TRASH),
       compat,
       log,
       run,

@@ -133,7 +133,7 @@ test('when a process started: the same text from any process that asks, nothing 
 });
 
 test('an unsupported platform lists nothing and changes nothing', async () => {
-  const p = platformFor('linux', () => Promise.reject(new Error('must not run')));
+  const p = platformFor('win32', () => Promise.reject(new Error('must not run')));
   assert.equal(p.supported, false);
   assert.deepEqual(await p.claudeChildren(1), []);
   assert.equal(await p.processEnv(1), undefined);

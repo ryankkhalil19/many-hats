@@ -43,7 +43,7 @@ import { NextTab } from './state/nextTab';
 import { Picks } from './state/picks';
 import type { App } from './ui/app';
 import { registerCommands } from './ui/commands';
-import { claudeExtension, claudeTabs, setWrapper, trash, windowKey, wrapperSetting } from './ui/host';
+import { claudeExtension, claudeTabs, setWrapper, trashFor, windowKey, wrapperSetting } from './ui/host';
 import { SidebarProvider, VIEW_ID } from './ui/sidebar/provider';
 import { createStatusBar } from './ui/statusBar';
 
@@ -120,6 +120,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   }
 
   const platform = platformFor(process.platform, run);
+  const trash = trashFor(home);
   const claudeBinary = (): string | undefined => findClaudeBinary(home, claudeExtension()?.extensionPath);
   const scanner = new Scanner({
     platform,
@@ -201,6 +202,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
     nextTab,
     compat,
     platform,
+    trash,
     scanner,
     pick,
     accounts,

@@ -5,7 +5,7 @@ import type { HealthCheck } from '../services/health';
 import type { PickService } from '../services/pick';
 import type { Refusals } from '../services/refusals';
 import type { Scanner } from '../services/scanner';
-import type { SessionService } from '../services/sessions';
+import type { SessionService, Trash } from '../services/sessions';
 import type { UsageRefresher } from '../services/usageRefresh';
 import type { AccountStore } from '../state/accounts';
 import type { Archive } from '../state/archive';
@@ -28,6 +28,7 @@ export interface App {
   nextTab: NextTab;
   compat: Compat;
   platform: Platform;
+  trash: Trash;
   scanner: Scanner;
   pick: PickService;
   accounts: AccountsService;

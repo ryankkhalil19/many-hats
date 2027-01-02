@@ -1,6 +1,7 @@
 /**
- * What Many Hats needs from the operating system. macOS is the one implementation today
- * (platform/darwin.ts); a Linux port implements this interface and nothing else changes.
+ * What Many Hats needs to know about processes and logins from the operating system: macOS
+ * (platform/darwin.ts) and Linux (platform/linux.ts). The Trash is apart (infra/linuxTrash.ts,
+ * cli/trash.ts, ui/host.ts), and so is where each editor keeps its settings (uninstall/editors.ts).
  */
 
 /** What decides a Claude process's account. Never a token: only whether one is there. */
@@ -42,6 +43,6 @@ export interface Platform {
   processStart(pid: number): Promise<string | undefined>;
   /** How many Claude processes, in any window or terminal, run on this config folder. */
   processesUsing(configDir: string): Promise<number>;
-  /** Delete a config folder's stored login (the Keychain entry on macOS): a backstop after `claude auth logout`. */
+  /** Delete a config folder's stored login (the Keychain entry on macOS, .credentials.json on Linux): a backstop after `claude auth logout`. */
   deleteStoredLogin(configDir: string): Promise<void>;
 }

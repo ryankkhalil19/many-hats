@@ -115,7 +115,7 @@ export async function removeEverything(app: App): Promise<void> {
   await app.pick.set(undefined);
   const wrapper = wrapperSetting().global;
   if (wrapper && isOwnWrapper(wrapper, app.layout)) await setWrapper(undefined);
-  await vscode.workspace.fs.delete(vscode.Uri.file(app.layout.root), { recursive: true, useTrash: true });
+  await app.trash.trash(app.layout.root);
   app.log.info('removed all accounts and data');
   app.refresh();
   const next = await vscode.window.showInformationMessage(

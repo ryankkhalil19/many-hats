@@ -1,4 +1,5 @@
 import { DarwinPlatform } from './darwin';
+import { LinuxPlatform } from './linux';
 import type { Platform, ProcessEnv } from './types';
 import type { Runner } from '../infra/exec';
 
@@ -28,5 +29,7 @@ class UnsupportedPlatform implements Platform {
 }
 
 export function platformFor(os: NodeJS.Platform, run: Runner): Platform {
-  return os === 'darwin' ? new DarwinPlatform(run) : new UnsupportedPlatform(os);
+  if (os === 'darwin') return new DarwinPlatform(run);
+  if (os === 'linux') return new LinuxPlatform();
+  return new UnsupportedPlatform(os);
 }

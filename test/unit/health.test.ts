@@ -94,11 +94,13 @@ test('health: someone else’s wrapper, a workspace override, a missing Claude C
     checkHealth(noCli.d).map((c) => c.id),
     ['claude-cli'],
   );
-  const linux = deps({ platform: Object.assign(new FakePlatform(), { supported: false, name: 'linux' }) });
+  const windows = deps({ platform: Object.assign(new FakePlatform(), { supported: false, name: 'win32' }) });
+  const unsupported = checkHealth(windows.d);
   assert.deepEqual(
-    checkHealth(linux.d).map((c) => c.id),
+    unsupported.map((c) => c.id),
     ['platform'],
   );
+  assert.match(unsupported[0]?.detail ?? '', /WSL/);
 });
 
 test('health: a Many Hats launcher that’s gone is Many Hats’ own to repair; one still there isn’t', async () => {

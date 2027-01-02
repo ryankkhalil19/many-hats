@@ -23,7 +23,10 @@ test('which editor an installed extension belongs to', () => {
   assert.equal(editorOf('/Users/me/.unknown/extensions/x', home), undefined);
   assert.equal(editorOf('/opt/elsewhere/x', home), undefined);
   assert.equal(editorOf('/Users/me/.cursor/not-extensions/x', home), undefined);
-  assert.equal(userSettingsDir('Cursor', home), '/Users/me/Library/Application Support/Cursor/User');
+  assert.equal(
+    userSettingsDir('Cursor', home, 'darwin'),
+    '/Users/me/Library/Application Support/Cursor/User',
+  );
 });
 
 test('withoutWrapper: removes only our setting and keeps comments and formatting', () => {
