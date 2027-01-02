@@ -83,9 +83,13 @@ jobs:
   # Real Claude Code tabs, signed out. Started by hand: it downloads the latest Claude Code, whose
   # changes shouldn't fail a pull request (the nightly canary watches for those).
   e2e:
-    name: With Claude Code (Linux)
+    name: With Claude Code (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,4 +99,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: xvfb-run -a npm run test:e2e
+      - if: runner.os == 'macOS'
+        run: npm run test:e2e
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:e2e
