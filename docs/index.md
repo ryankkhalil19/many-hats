@@ -1,11 +1,11 @@
 # Many Hats: multiple accounts for Claude Code
 
-![The Many Hats sidebar: three accounts with their usage limits, and this folder's sessions grouped by account](images/sidebar-light.png)
-
 Use your work, personal and client Claude Code accounts side by side, in one VS Code or Cursor window. Each tab runs on its own account, and your conversations, settings and `CLAUDE.md` are shared by all of them.
 
 - **Install:** [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ryankkhalil19.many-hats), or [Open VSX](https://open-vsx.org/extension/ryankkhalil19/many-hats) for Cursor, Windsurf and VSCodium. macOS, Linux and WSL.
 - **Source, documentation and comparison with other tools:** [GitHub](https://github.com/ryankkhalil19/many-hats).
+
+![The Many Hats sidebar: three accounts with their usage limits, and this folder's sessions grouped by account](images/sidebar-light.png)
 
 ## Guides
 
