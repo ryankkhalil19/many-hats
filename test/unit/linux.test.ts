@@ -163,10 +163,11 @@ test('LinuxPlatform: a stored login is its config folder’s .credentials.json',
 test('LinuxPlatform on a real /proc', { skip: process.platform !== 'linux' }, async () => {
   const dir = tempDir();
   const fake = path.join(dir, 'claude');
-  fs.copyFileSync('/bin/sleep', fake);
-  fs.chmodSync(fake, 0o755);
+  fs.symlinkSync(process.execPath, fake); // the process takes the link's name
   const account = path.join(dir, 'my account');
-  const child = spawn(fake, ['30'], { env: { CLAUDE_CONFIG_DIR: account, MANY_HATS_LAUNCHER: '1' } });
+  const child = spawn(fake, ['-e', 'setTimeout(() => {}, 30_000)'], {
+    env: { CLAUDE_CONFIG_DIR: account, MANY_HATS_LAUNCHER: '1' },
+  });
   try {
     await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
     const pid = child.pid as number;
