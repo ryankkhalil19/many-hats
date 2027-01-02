@@ -4,10 +4,12 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-01
+
 ### Added
 
-- **Linux.** Many Hats now runs on Linux, x64 and arm64, glibc and Alpine, with everything it does on macOS. It's tested on Ubuntu with the real Claude Code extension. WSL, Remote-SSH and dev containers use the same version, installed on the remote side. Deleted sessions and accounts go to the desktop's Trash (`~/.local/share/Trash`), in a remote window too.
-- **A guide to [running work and personal accounts side by side](docs/guides/work-and-personal-accounts.md)**, with Many Hats or by hand, and a comparison with other ways to do it in the README.
+- **Linux.** Many Hats now runs on Linux, x64 and arm64, with everything it does on macOS. It's tested on Ubuntu with the real Claude Code extension. WSL, Remote-SSH, dev containers and Alpine have packages too, and haven't been tested one by one yet. Deleted sessions and accounts go to the desktop's Trash (`~/.local/share/Trash`), in a remote window too.
+- **A guide to [running work and personal accounts side by side](https://github.com/ryankkhalil19/many-hats/blob/main/docs/guides/work-and-personal-accounts.md)**, with Many Hats or by hand, and a comparison with other ways to do it in the README.
 
 ### Changed
 
@@ -147,7 +149,8 @@ First public pre-release.
   - a token inherited from the Claude desktop app can't override the account;
   - the webview has a strict content security policy and every message it sends is checked.
 
-[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/ryankkhalil19/many-hats/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.6.1...v1.8.0
 [1.6.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.1...v1.6.0
 [1.4.1]: https://github.com/ryankkhalil19/many-hats/compare/v1.4.0...v1.4.1

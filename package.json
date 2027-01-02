@@ -2,7 +2,7 @@
   "name": "many-hats",
   "displayName": "Many Hats: Multiple Accounts for Claude Code",
   "description": "Use multiple Claude Code accounts side by side in one window: a work tab next to a personal one. See every account's usage and move sessions between accounts. macOS, Linux and WSL.",
-  "version": "1.6.1",
+  "version": "1.8.0",
   "preview": false,
   "publisher": "ryankkhalil19",
   "author": "ryankkhalil19",
