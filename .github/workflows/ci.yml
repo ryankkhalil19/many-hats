@@ -59,6 +59,17 @@ jobs:
           path: out/packages/*.vsix
           retention-days: 14
 
+  # musl and busybox instead of glibc and GNU tools. Not as root, which no file permission stops.
+  alpine:
+    name: Tests (Alpine)
+    runs-on: ubuntu-latest
+    container: node:24-alpine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: chown -R node:node . && su node -c 'export HOME=/home/node && npm ci && npm run build && npm test'
+
   integration:
     name: In VS Code (${{ matrix.os }})
     strategy:
@@ -88,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-latest]
+        os: [macos-26, ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,4 +113,6 @@ jobs:
       - if: runner.os == 'macOS'
         run: npm run test:e2e
       - if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:e2e
+        run: |
+          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -yq xvfb libgtk-3-0 libnss3 libgbm1 libasound2t64; }
+          xvfb-run -a npm run test:e2e
