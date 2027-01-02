@@ -7,11 +7,11 @@ import test from 'node:test';
 import { linuxTrash, systemTrash } from '../../src/cli/trash';
 import { linuxTrashDir, trashOnLinux } from '../../src/infra/linuxTrash';
 import { platformFor } from '../../src/platform';
-import { LinuxPlatform, parseStat, processEnvOf } from '../../src/platform/linux';
-import { settingsDirOf, userSettingsDir } from '../../src/uninstall/editors';
+import { LinuxPlatform, isGone, parseStat, processEnvOf } from '../../src/platform/linux';
+import { settingsDirsOf, userSettingsDir } from '../../src/uninstall/editors';
 import { runUninstallHook } from '../../src/uninstall';
 import { layoutFor } from '../../src/state/layout';
-import { tempDir } from '../helpers/home';
+import { otherDisk, tempDir } from '../helpers/home';
 
 /** The module itself, which mocks can change; `fs` above is a fixed view of it. */
 const realFs = createRequire(__filename)('node:fs') as typeof fs;
@@ -148,6 +148,23 @@ test('LinuxPlatform: a process’s start tells it from a later one with its pid,
   assert.equal(await p.processStart(7), 'boot-2 51');
 });
 
+test('Linux: a record’s process is gone when its pid is a zombie’s or a later program’s', () => {
+  const proc = fakeProc();
+  const boot = 1_800_000_000; // in seconds
+  fs.writeFileSync(path.join(proc.dir, 'stat'), `cpu 1 2\nbtime ${boot}\nprocesses 9\n`);
+  const at = (seconds: number): number => (boot + seconds) * 1000;
+  proc.add(10, { name: 'bash', args: ['bash'], start: 500 * 100 }); // 500 s after the system started
+  assert.equal(isGone(10, at(100), proc.dir), true, 'started long after the record');
+  assert.equal(isGone(10, at(501), proc.dir), false, 'the record is its own');
+  assert.equal(isGone(10, at(470), proc.dir), false, 'a clock that was adjusted a little');
+  assert.equal(isGone(10, undefined, proc.dir), false, 'no time to go by');
+  proc.add(11, { start: 500 * 100 });
+  assert.equal(isGone(11, at(100), proc.dir), false, 'a claude process is never taken for another program');
+  proc.add(12, { state: 'Z' });
+  assert.equal(isGone(12, undefined, proc.dir), true);
+  assert.equal(isGone(99, at(100), proc.dir), false, 'unreadable: not known to be gone');
+});
+
 test('LinuxPlatform: a stored login is its config folder’s .credentials.json', async () => {
   const dir = tempDir();
   const file = path.join(dir, '.credentials.json');
@@ -255,7 +272,8 @@ test('Linux Trash: a move that fails leaves the file and no note; another disk g
   assert.ok(fs.existsSync(path.join(folder, 'sub', 'a')));
   assert.deepEqual(fs.readdirSync(path.join(bin, 'info')), []);
 
-  rename.mock.mockImplementation(fail('EXDEV'));
+  rename.mock.restore();
+  otherDisk(t, bin);
   const copy = t.mock.method(realFs, 'cpSync', (_from: fs.PathLike, to: fs.PathLike) => {
     fs.mkdirSync(to);
     throw new Error('disk full');
@@ -263,6 +281,19 @@ test('Linux Trash: a move that fails leaves the file and no note; another disk g
   await assert.rejects(trash.trash(folder), /disk full/);
   assert.ok(fs.existsSync(path.join(folder, 'sub', 'a')), 'never removed before it’s copied whole');
   assert.deepEqual(fs.readdirSync(path.join(bin, 'files')), [], 'the partial copy is gone');
+  copy.mock.mockImplementation((from: fs.PathLike, to: fs.PathLike) => {
+    fs.mkdirSync(to);
+    fs.appendFileSync(path.join(String(from), 'sub', 'a'), ', and more');
+  });
+  await assert.rejects(trash.trash(folder), /changed while it was being moved/);
+  assert.equal(
+    fs.readFileSync(path.join(folder, 'sub', 'a'), 'utf8'),
+    'a, and more',
+    'nothing written is lost',
+  );
+  assert.deepEqual(fs.readdirSync(path.join(bin, 'files')), []);
+  assert.deepEqual(fs.readdirSync(path.join(bin, 'info')), []);
+  fs.writeFileSync(path.join(folder, 'sub', 'a'), 'a');
   copy.mock.restore();
   await trash.trash(folder);
   assert.equal(fs.existsSync(folder), false);
@@ -288,16 +319,26 @@ test('uninstalling on Linux: an editor’s settings, and an editor server’s', 
   const home = '/home/me';
   assert.equal(userSettingsDir('Code', home, 'linux', {}), '/home/me/.config/Code/User');
   assert.equal(userSettingsDir('Code', home, 'linux', { XDG_CONFIG_HOME: '/c' }), '/c/Code/User');
-  const dir = (f: string): string | undefined => settingsDirOf(path.join(home, f), home, 'linux', {});
-  assert.equal(dir('.cursor/extensions/x/dist'), '/home/me/.config/Cursor/User');
-  assert.equal(dir('.vscode-server/extensions/x/dist'), '/home/me/.vscode-server/data/Machine');
-  assert.equal(dir('.vscode-server/bin/x'), undefined);
-  assert.equal(dir('.other-server/extensions/x'), undefined);
+  const dirs = (f: string): string[] => settingsDirsOf(path.join(home, f), home, 'linux', {});
+  assert.deepEqual(dirs('.cursor/extensions/x/dist'), ['/home/me/.config/Cursor/User']);
+  assert.deepEqual(dirs('.vscode-oss/extensions/x/dist'), [
+    '/home/me/.config/VSCodium/User',
+    '/home/me/.config/Code - OSS/User',
+  ]);
+  assert.deepEqual(dirs('.other-server/extensions/x'), [], 'no server settings there');
 
   const real = tempDir();
+  const elsewhere = path.join(real, 'opt', '.vscode-server');
+  fs.mkdirSync(path.join(elsewhere, 'data', 'Machine'), { recursive: true });
+  const installed = path.join(elsewhere, 'extensions', 'x', 'dist');
+  assert.deepEqual(settingsDirsOf(installed, home), [path.join(elsewhere, 'data', 'Machine')]);
+  assert.deepEqual(settingsDirsOf(path.join(elsewhere, 'bin', 'x'), home), []);
+
   const machine = path.join(real, '.vscode-server', 'data', 'Machine');
   fs.mkdirSync(machine, { recursive: true });
-  const settings = path.join(machine, 'settings.json');
+  // Kept in a dotfiles folder, and linked: it stays a link.
+  const settings = path.join(real, 'dotfiles.json');
+  fs.symlinkSync(settings, path.join(machine, 'settings.json'));
   fs.writeFileSync(
     settings,
     JSON.stringify({ 'claudeCode.claudeProcessWrapper': layoutFor(real).launcher, x: 1 }),
@@ -305,4 +346,5 @@ test('uninstalling on Linux: an editor’s settings, and an editor server’s', 
   const out = runUninstallHook(path.join(real, '.vscode-server', 'extensions', 'many-hats', 'dist'), real);
   assert.equal(out.length, 1);
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { x: 1 });
+  assert.ok(fs.lstatSync(path.join(machine, 'settings.json')).isSymbolicLink());
 });

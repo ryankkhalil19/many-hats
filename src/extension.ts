@@ -120,7 +120,7 @@ function start(context: vscode.ExtensionContext, log: Logger, started: number): 
   }
 
   const platform = platformFor(process.platform, run);
-  const trash = trashFor(home);
+  const trash = trashFor(home, run);
   const claudeBinary = (): string | undefined => findClaudeBinary(home, claudeExtension()?.extensionPath);
   const scanner = new Scanner({
     platform,

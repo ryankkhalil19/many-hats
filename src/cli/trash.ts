@@ -1,6 +1,6 @@
 /**
- * The Trash outside an editor. On Linux, infra/linuxTrash.ts. On macOS, its own trash command (macOS 15 and later), which puts files
- * back where Finder's Put Back finds them. A file that isn't there to begin with is an error. A
+ * The Trash without the editor's. On Linux, infra/linuxTrash.ts. On macOS, its own trash command
+ * (macOS 15 and later), which puts files back where Finder's Put Back finds them. A file that isn't there to begin with is an error. A
  * run that fails but moved the file anyway counts as done; one that reports success but left the
  * file doesn't.
  */

@@ -5,6 +5,7 @@
  * remote window (WSL, SSH, a dev container) the editor's server does, with both under ~/.<name>-server.
  */
 import * as path from 'node:path';
+import { statOrUndefined } from '../infra/fsx';
 
 /** ~/.<folder>/extensions → the name of the folder the editor keeps its own data in. */
 export const EDITORS: Record<string, string> = {
@@ -24,6 +25,7 @@ export const EDITORS: Record<string, string> = {
 export const EDITOR_SERVERS = [
   '.vscode-server',
   '.vscode-server-insiders',
+  '.vscode-remote', // GitHub Codespaces
   '.vscodium-server',
   '.cursor-server',
   '.windsurf-server',
@@ -58,20 +60,26 @@ export function userSettingsDir(
 }
 
 /**
- * The folder holding the settings.json of the editor, or the editor's server, that an extension is
- * installed in.
- * @returns undefined if it's not a known editor
+ * The folders that can hold the settings.json of the editor, or the editor's server, that an
+ * extension is installed in. A server is known by its data/Machine folder, wherever it's installed
+ * (remote.SSH.serverInstallPath).
+ * @returns none if it's not a known editor
  */
-export function settingsDirOf(
+export function settingsDirsOf(
   extensionFile: string,
   home: string,
   os: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
+): string[] {
   const app = editorOf(extensionFile, home);
-  if (app) return userSettingsDir(app, home, os, env);
-  const [server, extensions] = path.relative(home, extensionFile).split(path.sep);
-  return extensions === 'extensions' && EDITOR_SERVERS.some((s) => s === server)
-    ? path.join(home, server as string, 'data', 'Machine')
-    : undefined;
+  if (app) {
+    // Arch's build of VS Code keeps its extensions where VSCodium does, and its settings apart.
+    const apps = app === 'VSCodium' && os === 'linux' ? [app, 'Code - OSS'] : [app];
+    return apps.map((a) => userSettingsDir(a, home, os, env));
+  }
+  const parts = extensionFile.split(path.sep);
+  const at = parts.lastIndexOf('extensions');
+  if (at < 1) return [];
+  const machine = path.join(parts.slice(0, at).join(path.sep), 'data', 'Machine');
+  return statOrUndefined(machine)?.isDirectory() ? [machine] : [];
 }

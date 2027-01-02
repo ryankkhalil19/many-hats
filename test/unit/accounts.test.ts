@@ -5,7 +5,7 @@ import test from 'node:test';
 import { isAccountBoundKey, isAccountLocal } from '../../src/claude/configFiles';
 import { AccountStore } from '../../src/state/accounts';
 import { emptyReport, describeReport } from '../../src/services/configSync';
-import { fakeHome } from '../helpers/home';
+import { fakeHome, otherDisk } from '../helpers/home';
 
 const isLink = (p: string): boolean => fs.lstatSync(p).isSymbolicLink();
 const mode = (p: string): number => fs.statSync(p).mode & 0o777;
@@ -256,6 +256,34 @@ test('sync: entries made in the account first move into ~/.claude; login-local o
   assert.equal(read(path.join(claude, 'todos', 't.json')), '[]');
   assert.equal(isLink(path.join(dir, 'statsig')), false);
   assert.equal(fs.existsSync(path.join(claude, 'statsig')), false);
+});
+
+test('sync: ~/.claude on another disk: what an account made first moves there whole, and a failure stops nothing else', (t) => {
+  const { claude, store, sync } = fakeHome();
+  store.createFolder('work');
+  const dir = store.dir('work');
+  for (const entry of ['plans', 'projects', 'sessions'])
+    fs.rmSync(path.join(claude, entry), { recursive: true, force: true });
+  const disk = otherDisk(t, claude);
+  for (const entry of ['plans', 'sessions']) {
+    fs.mkdirSync(path.join(dir, entry));
+    fs.writeFileSync(path.join(dir, entry, 'a.json'), entry);
+  }
+  disk.failCopyOf('plans');
+  const r = sync.sync('work');
+  assert.ok(isLink(path.join(dir, 'projects')), 'made in ~/.claude first, so sessions are saved there');
+  assert.deepEqual(r.adopted, ['sessions']);
+  assert.ok(isLink(path.join(dir, 'sessions')));
+  assert.equal(read(path.join(claude, 'sessions', 'a.json')), 'sessions');
+  assert.match(r.failed.join(), /^plans \(disk full\)$/);
+  assert.equal(read(path.join(dir, 'plans', 'a.json')), 'plans', 'left where it was');
+  assert.deepEqual(
+    fs.readdirSync(claude).filter((n) => n.startsWith('.many-hats')),
+    [],
+    'no partial copy',
+  );
+  disk.failCopyOf(undefined);
+  assert.deepEqual(sync.sync('work').adopted, ['plans'], 'moved at the next sync');
 });
 
 test('sync: links what ~/.claude gains later, drops links to what it lost, keeps hand-made links', () => {

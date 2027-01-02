@@ -7,14 +7,16 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { lstatOrUndefined } from './fsx';
+import { movePath } from './move';
 
 const MAX_NAMES = 10_000;
 
 /** The user's Trash folder. */
 export function linuxTrashDir(home: string, env: NodeJS.ProcessEnv): string {
   const data = env.XDG_DATA_HOME;
-  // An editor installed as a snap gives its processes a data folder of its own: not where the user's Trash is.
-  const own = data && path.isAbsolute(data) && !data.startsWith(path.join(home, 'snap') + path.sep);
+  // An editor installed as a snap or a Flatpak gives its processes a data folder of its own: not where the user's Trash is.
+  const sandboxed = [path.join(home, 'snap'), path.join(home, '.var', 'app')];
+  const own = data && path.isAbsolute(data) && !sandboxed.some((d) => data.startsWith(d + path.sep));
   return path.join(own ? data : path.join(home, '.local', 'share'), 'Trash');
 }
 
@@ -34,7 +36,7 @@ export function trashOnLinux(p: string, trashDir: string, now = new Date()): voi
   const note = `[Trash Info]\nPath=${source.split('/').map(encodeURIComponent).join('/')}\nDeletionDate=${deletionDate(now)}\n`;
   const { target, noteFile } = claimName(files, info, path.basename(source), note);
   try {
-    moveTo(source, target);
+    movePath(source, target);
   } catch (e) {
     fs.rmSync(noteFile, { force: true });
     throw e;
@@ -62,27 +64,4 @@ function claimName(
     }
   }
   throw new Error(`The Trash has too many files named ${base}`);
-}
-
-function moveTo(source: string, target: string): void {
-  try {
-    fs.renameSync(source, target);
-    return;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
-  }
-  // On another disk (a mounted home folder, say): copy it whole, and only then remove it.
-  try {
-    fs.cpSync(source, target, {
-      recursive: true,
-      verbatimSymlinks: true,
-      preserveTimestamps: true,
-      errorOnExist: true,
-      force: false,
-    });
-  } catch (e) {
-    fs.rmSync(target, { recursive: true, force: true });
-    throw e;
-  }
-  fs.rmSync(source, { recursive: true });
 }

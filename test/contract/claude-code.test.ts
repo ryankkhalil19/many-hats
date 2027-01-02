@@ -77,6 +77,7 @@ for (const version of versions) {
       status: 'busy',
       name: 'Fix the login bug',
       cwd: '/Users/me/app',
+      startedAt: 1_794_034_000_000,
     });
   });
 

@@ -57,6 +57,42 @@ export function processEnvOf(args: readonly string[], environ: readonly string[]
   };
 }
 
+/** How much later than its record a process must have started to be another one: clocks get adjusted. */
+const CLOCK_SLACK_MS = 60_000;
+/** Clock ticks a second in /proc (USER_HZ): 100 on every architecture Claude Code runs on. */
+const TICKS_PER_SECOND = 100;
+
+/**
+ * Whether the process a record names is gone although something has its pid: it's a zombie, or
+ * another program that started after the record was made. When in doubt it isn't gone: a session
+ * taken for closed could be deleted under its tab.
+ * @param startedAt when the record says its process started, in ms
+ */
+export function isGone(pid: number, startedAt?: number, proc = '/proc'): boolean {
+  const read = (...parts: string[]): string | undefined => readProc(proc, ...parts);
+  const stat = parseStat(read(String(pid), 'stat') ?? '');
+  if (!stat) return false;
+  if (stat.state === 'Z') return true;
+  if (startedAt === undefined || isClaude(stat, read(String(pid), 'cmdline')?.split('\0')[0])) return false;
+  const boot = Number(/^btime (\d+)$/m.exec(read('stat') ?? '')?.[1]);
+  const started = (boot + Number(stat.startTime) / TICKS_PER_SECOND) * 1000;
+  return started > startedAt + CLOCK_SLACK_MS; // false when it can't be told (NaN)
+}
+
+/** Its files have no size to go by, so they're read to their end. */
+function readProc(...parts: string[]): string | undefined {
+  try {
+    return fs.readFileSync(path.join(...parts), 'utf8');
+  } catch {
+    return undefined; // the process exited meanwhile, or isn't this user's
+  }
+}
+
+/** A process named claude: by the name it was started under, or by its first argument. */
+function isClaude(stat: ProcStat, command: string | undefined): boolean {
+  return stat.name === 'claude' || path.basename(command ?? '') === 'claude';
+}
+
 export class LinuxPlatform implements Platform {
   readonly name = 'Linux';
   readonly supported = true;
@@ -102,7 +138,7 @@ export class LinuxPlatform implements Platform {
     return fs.promises.rm(path.join(configDir, '.credentials.json'), { force: true }); // missing is fine
   }
 
-  /** Running processes named claude: by the name they were started under, or by their first argument. */
+  /** Running processes named claude. */
   private claudePids(wanted: (s: ProcStat) => boolean): number[] {
     let entries: string[];
     try {
@@ -116,8 +152,7 @@ export class LinuxPlatform implements Platform {
       const pid = Number(entry);
       const stat = this.stat(pid);
       if (!stat || stat.state === 'Z' || !wanted(stat)) continue;
-      if (stat.name === 'claude' || path.basename(this.list(pid, 'cmdline')?.[0] ?? '') === 'claude')
-        pids.push(pid);
+      if (isClaude(stat, this.list(pid, 'cmdline')?.[0])) pids.push(pid);
     }
     return pids;
   }
@@ -151,10 +186,6 @@ export class LinuxPlatform implements Platform {
   }
 
   private read(...parts: string[]): string | undefined {
-    try {
-      return fs.readFileSync(path.join(this.proc, ...parts), 'utf8');
-    } catch {
-      return undefined; // it exited meanwhile, or isn't this user's
-    }
+    return readProc(this.proc, ...parts);
   }
 }

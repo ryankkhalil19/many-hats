@@ -32,6 +32,9 @@ const ADOPTABLE_FILES = new Set([
   'keybindings.json',
 ]);
 
+/** The folders Claude Code saves sessions and their files in. */
+export const SESSION_FOLDERS = ['projects', 'sessions', 'file-history', 'plans', 'todos'] as const;
+
 /** Whether an entry of a config folder belongs to one login and is never linked or adopted. */
 export function isAccountLocal(name: string): boolean {
   return (

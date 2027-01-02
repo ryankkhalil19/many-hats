@@ -880,8 +880,8 @@ export class SessionService {
         const m = /^(\d+)\.json$/.exec(name);
         if (!m || !alive(Number(m[1]))) continue;
         const s = readLiveSession(dir, Number(m[1]));
-        if (s) sessions.push(s);
-        else unreadable = true;
+        if (!s) unreadable = true;
+        else if (alive(s.pid, s.startedAt)) sessions.push(s);
       }
     }
     return { sessions, unreadable };

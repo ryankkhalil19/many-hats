@@ -1,7 +1,8 @@
 /** The VS Code side of what the services need: Claude Code tabs, the Trash, Claude Code's settings. */
 import * as vscode from 'vscode';
 import { CLAUDE_EXTENSION_ID, OPEN_CLAUDE_TAB } from './text';
-import { linuxTrash } from '../cli/trash';
+import { commandTrash, linuxTrash } from '../cli/trash';
+import type { Runner } from '../infra/exec';
 import type { WrapperSetting } from '../services/health';
 import type { ClaudeTabs, Trash } from '../services/sessions';
 import { UserError, errorText } from '../core/errors';
@@ -50,9 +51,10 @@ const editorTrash: Trash = {
   },
 };
 
-/** The Trash: the editor's, except on Linux, where a remote window has none (infra/linuxTrash.ts). */
-export function trashFor(home: string): Trash {
-  return process.platform === 'linux' ? linuxTrash(home, process.env) : editorTrash;
+/** The Trash: the editor's, which a remote window doesn't have. On Linux, always Many Hats' own (infra/linuxTrash.ts). */
+export function trashFor(home: string, run: Runner): Trash {
+  if (process.platform === 'linux') return linuxTrash(home, process.env);
+  return vscode.env.remoteName === undefined ? editorTrash : commandTrash(run);
 }
 
 const WRAPPER_SECTION = 'claudeCode';

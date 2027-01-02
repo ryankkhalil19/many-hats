@@ -8,14 +8,18 @@
  *    and is linked; any other new file stays with that login;
  *  - our links whose target was deleted from ~/.claude are removed.
  * A real folder present in both places is left alone and reported as "separate".
+ *
+ * When ~/.claude is on another disk (a dev container's volume, say), the folders Claude Code saves
+ * sessions in are made there first, so that an account never starts one of its own.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AccountStore } from '../state/accounts';
-import { isAccountLocal, isAdoptableFile } from '../claude/configFiles';
+import { SESSION_FOLDERS, isAccountLocal, isAdoptableFile } from '../claude/configFiles';
 import { DEFAULT_ACCOUNT } from '../core/ids';
-import { UserError } from '../core/errors';
+import { UserError, errorText } from '../core/errors';
 import { ensureDir, lstatOrUndefined, readDirOrEmpty, statOrUndefined } from '../infra/fsx';
+import { movePath } from '../infra/move';
 
 export interface SyncReport {
   linked: string[];
@@ -25,10 +29,21 @@ export interface SyncReport {
   adopted: string[];
   unlinked: string[];
   separate: string[];
+  /** Couldn't be moved into ~/.claude this time, with why. Tried again at the next sync. */
+  failed: string[];
 }
 
 export function emptyReport(): SyncReport {
-  return { linked: [], relinked: [], pushed: [], dropped: [], adopted: [], unlinked: [], separate: [] };
+  return {
+    linked: [],
+    relinked: [],
+    pushed: [],
+    dropped: [],
+    adopted: [],
+    unlinked: [],
+    separate: [],
+    failed: [],
+  };
 }
 
 export class ConfigSync {
@@ -43,6 +58,12 @@ export class ConfigSync {
     const shared = this.store.defaultDir;
     const report = emptyReport();
     if (!statOrUndefined(shared)?.isDirectory()) ensureDir(shared);
+    if (statOrUndefined(shared)?.dev !== statOrUndefined(dir)?.dev) {
+      for (const entry of SESSION_FOLDERS) {
+        // One the account already has moves over below.
+        if (!lstatOrUndefined(path.join(dir, entry))) ensureDir(path.join(shared, entry));
+      }
+    }
 
     for (const entry of readDirOrEmpty(shared)) {
       if (isAccountLocal(entry)) continue;
@@ -73,9 +94,13 @@ export class ConfigSync {
           report.unlinked.push(entry);
         }
       } else if (!lstatOrUndefined(target) && (st.isDirectory() || isAdoptableFile(entry))) {
-        fs.renameSync(local, target);
-        fs.symlinkSync(target, local);
-        report.adopted.push(entry);
+        try {
+          movePath(local, target);
+          fs.symlinkSync(target, local);
+          report.adopted.push(entry);
+        } catch (e) {
+          report.failed.push(`${entry} (${errorText(e)})`);
+        }
       }
     }
     return report;

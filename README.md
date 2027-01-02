@@ -37,6 +37,7 @@ The Claude Code extension is signed in to one account at a time. So client work 
 - macOS (Apple silicon or Intel), or Linux (x64 or arm64).
   - Linux support is new in 1.8. It's tested on Ubuntu with the real Claude Code extension.
   - WSL, Remote-SSH and dev containers use the same Linux version, installed on the remote side. They haven't been tested one by one yet: if something's off, please [open an issue](https://github.com/ryankkhalil19/many-hats/issues).
+  - Rebuilding a dev container deletes its home folder, and with it the accounts in `~/.many-hats` and the Trash, unless you keep them on a volume.
   - Windows without WSL isn't supported.
 - An editor based on VS Code: VS Code, Cursor, Windsurf, VSCodium or another.
 - The [Claude Code extension](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code).

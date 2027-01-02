@@ -42,14 +42,16 @@ export function withoutWrapper(text: string, ours: (wrapper: string) => boolean)
 /** Remove the setting from one file if it points at Many Hats. @returns whether the file changed */
 export function removeWrapperFrom(file: string, ours: (wrapper: string) => boolean): boolean {
   let text: string;
+  let real: string; // settings kept elsewhere through a link stay linked
   try {
-    text = fs.readFileSync(file, 'utf8');
+    real = fs.realpathSync(file);
+    text = fs.readFileSync(real, 'utf8');
   } catch {
     return false;
   }
   const next = withoutWrapper(text, ours);
   if (next === undefined || next === text) return false;
-  const mode = statOrUndefined(file)?.mode ?? 0o644;
-  writeFileAtomic(file, next, { mode: mode & 0o777 });
+  const mode = statOrUndefined(real)?.mode ?? 0o644;
+  writeFileAtomic(real, next, { mode: mode & 0o777 });
   return true;
 }

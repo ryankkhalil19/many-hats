@@ -1,10 +1,13 @@
 /** Fake homes and other shared fixtures. Tests never touch the real ~/.claude or ~/.many-hats. */
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { TestContext } from 'node:test';
 import { ConfigSync } from '../../src/services/configSync';
 import { AccountStore } from '../../src/state/accounts';
 import { layoutFor, type Layout } from '../../src/state/layout';
+import { isWithin } from '../../src/infra/fsx';
 import type { Logger } from '../../src/infra/log';
 
 export const A = '11111111-1111-4111-8111-111111111111';
@@ -155,4 +158,34 @@ export const line = (o: unknown): string => `${JSON.stringify(o)}\n`;
 export function age(file: string, ageMs: number): void {
   const s = (Date.now() - ageMs) / 1000;
   fs.utimesSync(file, s, s);
+}
+
+/**
+ * Makes `dir` another disk than everything outside it for the rest of the test: a rename between
+ * the two fails with EXDEV, and stat gives `dir` a device of its own.
+ */
+export function otherDisk(t: TestContext, dir: string): { failCopyOf(name: string | undefined): void } {
+  // The module itself, which mocks can change; an import is a fixed view of it.
+  const real = createRequire(__filename)('node:fs') as typeof fs;
+  const { renameSync, statSync, cpSync } = real;
+  const inside = (p: fs.PathLike): boolean => isWithin(dir, String(p));
+  let failing: string | undefined;
+  t.mock.method(real, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+    if (inside(from) !== inside(to)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+    renameSync(from, to);
+  });
+  t.mock.method(real, 'statSync', ((p: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const st = statSync(p, options);
+    if (st && inside(p)) Object.assign(st, { dev: -1 });
+    return st;
+  }) as typeof fs.statSync);
+  t.mock.method(real, 'cpSync', (from: string, to: string, options?: fs.CopySyncOptions) => {
+    if (path.basename(from) === failing) throw new Error('disk full');
+    cpSync(from, to, options);
+  });
+  return {
+    failCopyOf(name) {
+      failing = name;
+    },
+  };
 }

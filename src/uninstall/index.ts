@@ -12,14 +12,14 @@
  */
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { settingsDirOf } from './editors';
+import { settingsDirsOf } from './editors';
 import { removeWrapperFrom, settingsFiles } from './settings';
 import { isOwnWrapper, layoutFor } from '../state/layout';
 
 export function runUninstallHook(extensionFile: string, home: string): string[] {
   const out: string[] = [];
-  const dir = settingsDirOf(extensionFile, home);
-  if (!dir) {
+  const dirs = settingsDirsOf(extensionFile, home);
+  if (!dirs.length) {
     out.push(
       `Many Hats: unknown editor for ${extensionFile}; remove "claudeCode.claudeProcessWrapper" from its settings by hand.`,
     );
@@ -27,7 +27,7 @@ export function runUninstallHook(extensionFile: string, home: string): string[] 
   }
   const layout = layoutFor(home);
   const ours = (wrapper: string): boolean => isOwnWrapper(wrapper, layout);
-  for (const file of settingsFiles(dir)) {
+  for (const file of dirs.flatMap(settingsFiles)) {
     try {
       if (removeWrapperFrom(file, ours))
         out.push(`Many Hats: removed claudeCode.claudeProcessWrapper from ${file}`);
