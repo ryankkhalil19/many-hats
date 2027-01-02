@@ -9,8 +9,9 @@
  *  - our links whose target was deleted from ~/.claude are removed.
  * A real folder present in both places is left alone and reported as "separate".
  *
- * When ~/.claude is on another disk (a dev container's volume, say), the folders Claude Code saves
- * sessions in are made there first, so that an account never starts one of its own.
+ * The folders Claude Code saves sessions in are made in ~/.claude first. Otherwise, on a new
+ * machine, two accounts that start their first sessions together each make their own, and those
+ * stay separate.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -58,11 +59,10 @@ export class ConfigSync {
     const shared = this.store.defaultDir;
     const report = emptyReport();
     if (!statOrUndefined(shared)?.isDirectory()) ensureDir(shared);
-    if (statOrUndefined(shared)?.dev !== statOrUndefined(dir)?.dev) {
-      for (const entry of SESSION_FOLDERS) {
-        // One the account already has moves over below.
-        if (!lstatOrUndefined(path.join(dir, entry))) ensureDir(path.join(shared, entry));
-      }
+    for (const entry of SESSION_FOLDERS) {
+      // One the account already has moves over below.
+      if (!lstatOrUndefined(path.join(dir, entry)) && !lstatOrUndefined(path.join(shared, entry)))
+        ensureDir(path.join(shared, entry));
     }
 
     for (const entry of readDirOrEmpty(shared)) {

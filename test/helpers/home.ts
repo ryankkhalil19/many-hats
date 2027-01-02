@@ -162,23 +162,18 @@ export function age(file: string, ageMs: number): void {
 
 /**
  * Makes `dir` another disk than everything outside it for the rest of the test: a rename between
- * the two fails with EXDEV, and stat gives `dir` a device of its own.
+ * the two fails with EXDEV.
  */
 export function otherDisk(t: TestContext, dir: string): { failCopyOf(name: string | undefined): void } {
   // The module itself, which mocks can change; an import is a fixed view of it.
   const real = createRequire(__filename)('node:fs') as typeof fs;
-  const { renameSync, statSync, cpSync } = real;
+  const { renameSync, cpSync } = real;
   const inside = (p: fs.PathLike): boolean => isWithin(dir, String(p));
   let failing: string | undefined;
   t.mock.method(real, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
     if (inside(from) !== inside(to)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
     renameSync(from, to);
   });
-  t.mock.method(real, 'statSync', ((p: fs.PathLike, options?: fs.StatSyncOptions) => {
-    const st = statSync(p, options);
-    if (st && inside(p)) Object.assign(st, { dev: -1 });
-    return st;
-  }) as typeof fs.statSync);
   t.mock.method(real, 'cpSync', (from: string, to: string, options?: fs.CopySyncOptions) => {
     if (path.basename(from) === failing) throw new Error('disk full');
     cpSync(from, to, options);

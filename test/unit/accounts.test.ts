@@ -258,6 +258,16 @@ test('sync: entries made in the account first move into ~/.claude; login-local o
   assert.equal(fs.existsSync(path.join(claude, 'statsig')), false);
 });
 
+test('sync: on a new machine, accounts share one set of session folders from the start', () => {
+  const { claude, store, sync } = fakeHome();
+  for (const entry of fs.readdirSync(claude)) fs.rmSync(path.join(claude, entry), { recursive: true });
+  store.createFolder('work');
+  sync.sync('work');
+  for (const entry of ['projects', 'sessions', 'file-history', 'plans'])
+    assert.equal(fs.readlinkSync(path.join(store.dir('work'), entry)), path.join(claude, entry));
+  assert.deepEqual(sync.sync('work'), emptyReport());
+});
+
 test('sync: ~/.claude on another disk: what an account made first moves there whole, and a failure stops nothing else', (t) => {
   const { claude, store, sync } = fakeHome();
   store.createFolder('work');

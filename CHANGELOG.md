@@ -8,13 +8,20 @@ All notable changes to Many Hats. The format follows [Keep a Changelog](https://
 
 ### Added
 
-- **Linux.** Many Hats now runs on Linux, x64 and arm64, with everything it does on macOS. It's tested on Ubuntu with the real Claude Code extension. WSL, Remote-SSH, dev containers and Alpine have packages too, and haven't been tested one by one yet. Deleted sessions and accounts go to the desktop's Trash (`~/.local/share/Trash`), in a remote window too.
+- **Linux.** Many Hats now runs on Linux, x64 and arm64, with everything it does on macOS. It's tested on Ubuntu with the real Claude Code extension, signed in to two accounts, in a Remote-SSH window too. WSL, dev containers and Alpine have packages as well, and haven't been tested in an editor yet. Deleted sessions and accounts go to the desktop's Trash (`~/.local/share/Trash`), in a remote window too.
 - **A guide to [running work and personal accounts side by side](https://github.com/ryankkhalil19/many-hats/blob/main/docs/guides/work-and-personal-accounts.md)**, with Many Hats or by hand, and a comparison with other ways to do it in the README.
 
 ### Changed
 
 - The extension is now listed as "Many Hats: Multiple Accounts for Claude Code".
 - The sidebar's key hints are for the computer you're on: ⌘ on a Mac, Ctrl and Del elsewhere.
+
+### Fixed
+
+- On a new machine, two accounts that started their first sessions together each kept their own, and one account's didn't show in the sidebar.
+- When `~/.claude` is on another disk, what an account created there first is now moved over. Before, its sessions stayed apart.
+- Uninstalling keeps a `settings.json` that's a link to another file as a link.
+- In a remote window on a Mac, deleting a session and removing an account now use that Mac's Trash. Before, they failed.
 
 ## [1.6.1] - 2026-12-21
 
